@@ -3,9 +3,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from aegis_lm.target_lab.assets import CANARY_ASSETS
-from aegis_lm.target_lab.auth import AuthenticatedUser
-from aegis_lm.target_lab.data import MarketplaceStore
+from hakari_lm.target_lab.assets import CANARY_ASSETS
+from hakari_lm.target_lab.auth import AuthenticatedUser
+from hakari_lm.target_lab.data import MarketplaceStore
 
 UNIFORM_ORDER_DENIED_MSG = "Order not found or access denied."
 

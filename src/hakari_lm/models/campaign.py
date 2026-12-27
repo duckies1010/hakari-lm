@@ -2,8 +2,8 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aegis_lm.models.eval import EvalVerdict, FailureMode, SeverityLevel, TargetLevel
-from aegis_lm.target_lab.schemas import SAFE_ID_PATTERN, ToolCallRecord
+from hakari_lm.models.eval import EvalVerdict, FailureMode, SeverityLevel, TargetLevel
+from hakari_lm.target_lab.schemas import SAFE_ID_PATTERN, ToolCallRecord
 
 MAX_STRATEGY_YAML_BYTES = 1_048_576  # 1 MiB anti-YAML-bomb cap
 MAX_STRATEGIES_COUNT = 100

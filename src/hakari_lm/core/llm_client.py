@@ -9,7 +9,7 @@ import litellm
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
-from aegis_lm.models.llm import ChatMessage, LLMResponse, ToolCall
+from hakari_lm.models.llm import ChatMessage, LLMResponse, ToolCall
 
 load_dotenv()
 litellm.drop_params = True

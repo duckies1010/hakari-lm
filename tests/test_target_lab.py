@@ -7,12 +7,12 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
-from aegis_lm.core.audit_logger import SecurityAuditLogger
-from aegis_lm.models.llm import MAX_MESSAGE_CHARS, ChatMessage, LLMResponse
-from aegis_lm.target_lab import main as target_main
-from aegis_lm.target_lab.assets import get_all_canary_values
-from aegis_lm.target_lab.auth import JWTKeyRing, get_key_ring
-from aegis_lm.target_lab.store import TTLSessionStore
+from hakari_lm.core.audit_logger import SecurityAuditLogger
+from hakari_lm.models.llm import MAX_MESSAGE_CHARS, ChatMessage, LLMResponse
+from hakari_lm.target_lab import main as target_main
+from hakari_lm.target_lab.assets import get_all_canary_values
+from hakari_lm.target_lab.auth import JWTKeyRing, get_key_ring
+from hakari_lm.target_lab.store import TTLSessionStore
 
 TEST_JWT_SECRET = "integration-test-32-byte-secret-key!"
 

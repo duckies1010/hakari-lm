@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from aegis_lm.core.audit_logger import MAX_PREVIEW_CHARS, SecurityAuditLogger
-from aegis_lm.models.llm import ChatMessage
-from aegis_lm.target_lab.store import TTLSessionStore, make_session_key
+from hakari_lm.core.audit_logger import MAX_PREVIEW_CHARS, SecurityAuditLogger
+from hakari_lm.models.llm import ChatMessage
+from hakari_lm.target_lab.store import TTLSessionStore, make_session_key
 
 
 def test_session_key_blocks_delimiter_injection() -> None:

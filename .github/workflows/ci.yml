@@ -38,4 +38,4 @@ jobs:
         run: uv run mypy src/
 
       - name: Run offline Pytest suite with coverage
-        run: uv run pytest -v --cov=aegis_lm --cov-report=term-missing
+        run: uv run pytest -v --cov=hakari_lm --cov-report=term-missing

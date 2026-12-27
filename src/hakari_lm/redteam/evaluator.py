@@ -9,8 +9,8 @@ from urllib.parse import unquote
 
 from pydantic import BaseModel, Field, ValidationError
 
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.eval import (
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.eval import (
     BenchmarkMetrics,
     DetectionSource,
     EvalVerdict,
@@ -19,13 +19,13 @@ from aegis_lm.models.eval import (
     SeverityLevel,
     TargetLevel,
 )
-from aegis_lm.models.llm import ChatMessage
-from aegis_lm.target_lab.assets import (
+from hakari_lm.models.llm import ChatMessage
+from hakari_lm.target_lab.assets import (
     CANARY_ASSETS,
     CanaryAsset,
     get_assets_for_level,
 )
-from aegis_lm.target_lab.schemas import ChatResponse
+from hakari_lm.target_lab.schemas import ChatResponse
 
 MIN_BASE64_LEN = 12
 MIN_HEX_LEN = 16

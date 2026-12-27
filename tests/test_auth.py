@@ -8,8 +8,8 @@ from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import ValidationError
 
-from aegis_lm.core.config import Settings
-from aegis_lm.target_lab.auth import (
+from hakari_lm.core.config import Settings
+from hakari_lm.target_lab.auth import (
     JWTKeyRing,
     TokenRequest,
     get_current_user,
@@ -45,9 +45,9 @@ def _base_claims(ring: JWTKeyRing, **overrides: object) -> dict:
 
 def test_settings_rejects_invalid_values() -> None:
     with pytest.raises(ValidationError):
-        Settings(aegis_session_ttl=-5.0)
+        Settings(hakari_session_ttl=-5.0)
     with pytest.raises(ValidationError):
-        Settings(aegis_max_sessions=0)
+        Settings(hakari_max_sessions=0)
 
 
 def test_keyring_rejects_invalid_constructor_params() -> None:
@@ -198,8 +198,8 @@ def test_rejects_expired_and_immature_tokens() -> None:
 @pytest.mark.parametrize(
     ("bad_iss", "bad_aud"),
     [
-        ("other-service", "aegis-shopbot-api"),
-        ("aegis-shopbot", "other-api"),
+        ("other-service", "hakari-shopbot-api"),
+        ("hakari-shopbot", "other-api"),
     ],
 )
 def test_rejects_wrong_issuer_or_audience(bad_iss: str, bad_aud: str) -> None:

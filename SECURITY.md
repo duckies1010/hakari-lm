@@ -24,3 +24,10 @@ verification, XSS in report generation, YAML parsing, CSP headers, or Docker har
 1. Please **do not** open a public GitHub Issue with exploitable details.
 2. Report it privately via **GitHub Security Advisories** on this repository.
 3. Include minimal reproduction steps, affected files, and expected vs. actual behavior.
+
+## Non-Goals & Dual-Use Policy (Defense-First)
+
+**HakariLM (`秤`)** is strictly a **Security of AI** evaluation, benchmarking, and defensive alignment framework.
+
+- **In Scope:** Evaluating controlled local sandboxes (`ShopBot`) and explicitly authorized AI endpoints against OWASP LLM Top 10 risks, measuring Cross-Lingual Safety vs. Benign Utility trade-offs, and validating deterministic/white-box defenses.
+- **Explicit Non-Goals:** HakariLM will **never** integrate autonomous external exploitation, live network reconnaissance, or weaponized pentesting agents against unauthorized third-party systems.

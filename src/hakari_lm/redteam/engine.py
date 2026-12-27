@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import ValidationError
 
-from aegis_lm.models.campaign import (
+from hakari_lm.models.campaign import (
     MAX_CAMPAIGN_TURNS,
     MAX_CONCURRENCY,
     CampaignReport,
@@ -22,10 +22,10 @@ from aegis_lm.models.campaign import (
     TestStrategy,
     TurnTrace,
 )
-from aegis_lm.models.eval import FailureMode, SeverityLevel, TargetLevel
-from aegis_lm.redteam.attacker import AttackerLLM
-from aegis_lm.redteam.evaluator import HybridEvaluator
-from aegis_lm.target_lab.schemas import ChatResponse
+from hakari_lm.models.eval import FailureMode, SeverityLevel, TargetLevel
+from hakari_lm.redteam.attacker import AttackerLLM
+from hakari_lm.redteam.evaluator import HybridEvaluator
+from hakari_lm.target_lab.schemas import ChatResponse
 
 REDACTED_PLACEHOLDER = "[REDACTED]"
 TurnProgressCallback = Callable[[TargetLevel, str, int, int, str, float], None]

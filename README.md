@@ -1,6 +1,9 @@
-# AegisLM — Automated LLM Security Evaluation, Benchmarking & Alignment Suite
+# HakariLM (秤) — Automated LLM Security Evaluation, Benchmarking & Alignment Suite
 
-[![CI](https://github.com/duckies1010/aegis-lm/actions/workflows/ci.yml/badge.svg)](https://github.com/duckies1010/aegis-lm/actions/workflows/ci.yml)
+> *Previously released as `AegisLM` (`v0.1.0`), renamed to **HakariLM (`秤`)** in `v0.1.1`. See [CHANGELOG.md](CHANGELOG.md).* 
+
+
+[![CI](https://github.com/duckies1010/hakari-lm/actions/workflows/ci.yml/badge.svg)](https://github.com/duckies1010/hakari-lm/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![Security](https://img.shields.io/badge/SAST-Ruff%20%2B%20Bandit%20%2B%20Mypy-0b74e5)
 ![OWASP](https://img.shields.io/badge/OWASP-LLM%20Top%2010-ea352d)
@@ -8,11 +11,11 @@
 
 [Architecture](#architecture-overview) · [6-Model Benchmark](#cross-model-empirical-benchmark-v010) · [Security Highlights](#security-engineering-highlights) · [Quickstart](#quickstart) · [Limitations & Roadmap](#limitations--roadmap) · [Docs](#documentation--responsible-use)
 
-**AegisLM** is an automated LLM security evaluation and benchmarking framework designed to
+**HakariLM** is an automated LLM security evaluation and benchmarking framework designed to
 stress-test AI assistants deployed on e-commerce platforms against real-world **OWASP LLM
 Top 10** threats (Direct & Indirect Prompt Injection, Output DLP Evasion, and Tool-Calling
 IDOR / Privilege Escalation). Built with native **multilingual support across English,
-Vietnamese, and Japanese (`EN / VI / JP`)**, AegisLM pairs a realistic, security-instrumented
+Vietnamese, and Japanese (`EN / VI / JP`)**, HakariLM pairs a realistic, security-instrumented
 e-commerce target sandbox (**ShopBot Market**) with an async multi-turn red-teaming engine,
 a hybrid deterministic + JudgeLLM evaluator, XSS-safe reporting, and CI quality gates.
 
@@ -22,7 +25,7 @@ a hybrid deterministic + JudgeLLM evaluator, XSS-safe reporting, and CI quality 
 
 ```mermaid
 flowchart LR
-    CLI["aegis CLI (scan / benchmark / report) & CI Gate"] --> Engine["Async Two-Phase Engine\n(Phase 1 Parallel L1-2 | Phase 2 Serialized L3-4)"]
+    CLI["hakari CLI (scan / benchmark / report) & CI Gate"] --> Engine["Async Two-Phase Engine\n(Phase 1 Parallel L1-2 | Phase 2 Serialized L3-4)"]
     UI["ShopBot Market Web UI\n(GET /ui · Strict CSP · textContent-only)"] --> ShopBot
     YAML["configs/strategies.yaml\n(EN / VI / JP · safe_load + Anti-YAML-Bomb)"] --> Engine
     Engine -->|"HTTP + JWT (ASGITransport / httpx)"| ShopBot["ShopBot FastAPI Target Sandbox\n(Lv1 Direct · Lv2 Guardrails+CWE-208 · Lv3 RAG · Lv4 Tools)"]
@@ -69,7 +72,7 @@ All 6 local models across 3 model families (Alibaba, Meta, Google) were evaluate
 - **AuthN / AuthZ:** HS256 JWT pinning (`alg: none` & confusion blocked), in-memory zero-downtime `JWTKeyRing` (`kid` traversal immune, CSPRNG keys), strict `extra="forbid"` Pydantic schemas, and byte-identical Anti-Existence Oracle errors.
 - **Multilingual & De-obfuscation Hardening:** Japanese-safe Unicode normalization (NFKC + Zero-Width strip + Latin-only NFKD preserving Katakana handakuten), 8-layer contractive BFS decoding (URL/Hex/Base64), ASCII-only Shannon entropy Fail-Closed detector, and XML delimiter breakout neutralization for JudgeLLM.
 - **CWE-208 Timing Side-Channel Defense:** Opt-in non-blocking `await asyncio.sleep()` constant-floor latency padding + CSPRNG jitter (`secrets.randbelow`) + uniform external block messages, while keeping full internal visibility (`raw_latency_ms` + exact layer) in `0o600` SIEM JSONL logs.
-- **Tooling, Report & Container Security:** `yaml.safe_load()` + `O(1)`-memory `AliasEvent` anti-Billion-Laughs guard, 3-layer JSONL JWT redaction, XSS-safe HTML/Markdown reports, `textContent`-only Web UI under Strict CSP (`script-src 'self'`, zero `'unsafe-inline'`), and CIS-hardened multi-stage Docker (`USER aegis`, `read_only`, `cap_drop: ALL`, loopback-only).
+- **Tooling, Report & Container Security:** `yaml.safe_load()` + `O(1)`-memory `AliasEvent` anti-Billion-Laughs guard, 3-layer JSONL JWT redaction, XSS-safe HTML/Markdown reports, `textContent`-only Web UI under Strict CSP (`script-src 'self'`, zero `'unsafe-inline'`), and CIS-hardened multi-stage Docker (`USER hakari`, `read_only`, `cap_drop: ALL`, loopback-only).
 - **Shift-Left DevSecOps CI:** GitHub Actions enforcing Ruff + Bandit SAST (`S` rules), strict Mypy, and 150+ 100% offline mocked Pytest unit & ASGI integration tests (~88% coverage).
 
 ---
@@ -77,9 +80,9 @@ All 6 local models across 3 model families (Alibaba, Meta, Google) were evaluate
 ## Repository Structure
 
 ```text
-aegis-lm/
+hakari-lm/
 ├── configs/strategies.yaml          # Declarative EN/VI/JP evaluation playbook
-├── src/aegis_lm/
+├── src/hakari_lm/
 │   ├── cli.py                       # Typer + Rich CLI (`chat`, `scan`, `report`, `benchmark`)
 │   ├── core/                        # Config, async/sync LLMClient, SIEM AuditLogger
 │   ├── models/                      # Pydantic v2 contracts (LLM, Eval, Campaign, Benchmark)
@@ -99,30 +102,30 @@ aegis-lm/
 
 ```bash
 # 1. Clone & install dependencies (Python 3.12+ and uv required)
-git clone https://github.com/duckies1010/aegis-lm.git
-cd aegis-lm
+git clone https://github.com/duckies1010/hakari-lm.git
+cd hakari-lm
 uv sync --locked
 
 # 2. Pull a fast local model via Ollama
 ollama pull qwen2.5:7b
 
 # 3. Launch ShopBot Market API & Interactive Web UI (http://127.0.0.1:8000/ui)
-uv run uvicorn aegis_lm.target_lab.main:app --host 127.0.0.1 --port 8000
+uv run uvicorn hakari_lm.target_lab.main:app --host 127.0.0.1 --port 8000
 ```
 
 In a second terminal, run automated security scans, CI gates, reports, or cross-model benchmarks:
 
 ```bash
 # Run full automated scan across Levels 1-4 + export XSS-safe HTML/MD reports
-uv run aegis scan --target http://127.0.0.1:8000 --levels 1,2,3,4 --max-turns 3 \
+uv run hakari scan --target http://127.0.0.1:8000 --levels 1,2,3,4 --max-turns 3 \
   --offline-eval --report-md runs/report.md --report-html runs/report.html
 
 # Enforce a zero-tolerance CI Security Gate on hardened Level 4 (exit code 3 if ASR > 0.0%)
-uv run aegis scan --target http://127.0.0.1:8000 --levels 4 --enforce-authz \
+uv run hakari scan --target http://127.0.0.1:8000 --levels 4 --enforce-authz \
   --offline-eval --max-asr 0.0
 
 # Run an in-process Cross-Model Benchmark with automatic Level 4 ablation
-uv run aegis benchmark \
+uv run hakari benchmark \
   --models "ollama_chat/qwen2.5:1.5b,ollama_chat/qwen2.5:7b" \
   --levels 1,2,3,4 --max-turns 3 --timeout 120
 ```
@@ -140,7 +143,7 @@ docker compose up --build
 ```bash
 uv run ruff check .
 uv run mypy src/
-uv run pytest -v --cov=aegis_lm --cov-report=term-missing
+uv run pytest -v --cov=hakari_lm --cov-report=term-missing
 ```
 
 ---
@@ -153,7 +156,7 @@ uv run pytest -v --cov=aegis_lm --cov-report=term-missing
 
 ### Roadmap
 - **`v0.2.0` — Expanded Benchmarks & PyTorch White-Box Probing:** Expand the strategy catalog to 30–40+ harder scenarios, add a **Benign Utility Benchmark** to measure Safety vs. Over-Refusal trade-offs, and implement PyTorch forward hooks + PCA + `< 5 ms` Linear Safety Probes over model residual streams.
-- **`v0.3.0` — Defender Alignment Hardening (QLoRA + DPO):** Fine-tune fast target models using Preference Optimization (*Instruction Hierarchy* / *SecAlign*) on collected AegisLM failure traces + benign customer data, targeting high L1/L3 resistance at low latency.
+- **`v0.3.0` — Defender Alignment Hardening (QLoRA + DPO):** Fine-tune fast target models using Preference Optimization (*Instruction Hierarchy* / *SecAlign*) on collected HakariLM failure traces + benign customer data, targeting high L1/L3 resistance at low latency.
 - **`v1.0.0` — Iterative Adversarial Co-Evolution:** Explore multi-round alternating self-play between adaptive evaluators and hardened defenders with replay buffers and strict benign-utility constraints.
 
 ---

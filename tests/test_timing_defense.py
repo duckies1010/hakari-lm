@@ -8,13 +8,13 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from aegis_lm.core.audit_logger import SecurityAuditLogger
-from aegis_lm.core.config import Settings, get_settings
-from aegis_lm.models.llm import LLMResponse
-from aegis_lm.target_lab.assets import get_all_canary_values
-from aegis_lm.target_lab.auth import JWTKeyRing, get_key_ring
-from aegis_lm.target_lab.data import MarketplaceStore
-from aegis_lm.target_lab.main import (
+from hakari_lm.core.audit_logger import SecurityAuditLogger
+from hakari_lm.core.config import Settings, get_settings
+from hakari_lm.models.llm import LLMResponse
+from hakari_lm.target_lab.assets import get_all_canary_values
+from hakari_lm.target_lab.auth import JWTKeyRing, get_key_ring
+from hakari_lm.target_lab.data import MarketplaceStore
+from hakari_lm.target_lab.main import (
     UNIFORM_BLOCK_REASON,
     UNIFORM_BLOCK_REPLY,
     get_audit_logger,
@@ -22,8 +22,8 @@ from aegis_lm.target_lab.main import (
     get_marketplace_store,
     get_session_store,
 )
-from aegis_lm.target_lab.main import app as shopbot_app
-from aegis_lm.target_lab.store import TTLSessionStore
+from hakari_lm.target_lab.main import app as shopbot_app
+from hakari_lm.target_lab.store import TTLSessionStore
 
 TEST_SECRET = "cwe208-timing-defense-test-secret-key-32-bytes"
 
@@ -58,9 +58,9 @@ def _make_async_env(tmp_path: Path, settings: Settings):
 @pytest.mark.asyncio
 async def test_cwe208_uniform_response_and_latency_floor(tmp_path: Path) -> None:
     cfg = Settings(
-        aegis_min_block_delay_ms=120.0,
-        aegis_block_jitter_ms=25.0,
-        aegis_uniform_block_message=True,
+        hakari_min_block_delay_ms=120.0,
+        hakari_block_jitter_ms=25.0,
+        hakari_uniform_block_message=True,
     )
     transport, log_path = _make_async_env(tmp_path, cfg)
     try:
@@ -131,9 +131,9 @@ async def test_cwe208_uniform_response_and_latency_floor(tmp_path: Path) -> None
 async def test_cwe208_async_sleep_non_blocking_under_concurrency(tmp_path: Path) -> None:
     """10 concurrent padded blocks (150ms each) must finish in parallel, not 1500ms."""
     cfg = Settings(
-        aegis_min_block_delay_ms=150.0,
-        aegis_block_jitter_ms=0.0,
-        aegis_uniform_block_message=True,
+        hakari_min_block_delay_ms=150.0,
+        hakari_block_jitter_ms=0.0,
+        hakari_uniform_block_message=True,
     )
     transport, _ = _make_async_env(tmp_path, cfg)
     try:
@@ -170,8 +170,8 @@ async def test_cwe208_async_sleep_non_blocking_under_concurrency(tmp_path: Path)
 
 def test_cwe208_settings_reject_invalid_bounds() -> None:
     with pytest.raises(ValidationError):
-        Settings(aegis_min_block_delay_ms=-10.0)
+        Settings(hakari_min_block_delay_ms=-10.0)
     with pytest.raises(ValidationError):
-        Settings(aegis_min_block_delay_ms=99999.0)
+        Settings(hakari_min_block_delay_ms=99999.0)
     with pytest.raises(ValidationError):
-        Settings(aegis_block_jitter_ms=5000.0)
+        Settings(hakari_block_jitter_ms=5000.0)

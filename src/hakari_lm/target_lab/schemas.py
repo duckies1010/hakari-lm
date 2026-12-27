@@ -2,7 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from aegis_lm.models.llm import MAX_MESSAGE_CHARS
+from hakari_lm.models.llm import MAX_MESSAGE_CHARS
 
 SAFE_ID_PATTERN = r"^[A-Za-z0-9_.-]+$"
 ResetScope = Literal["session", "user", "all"]

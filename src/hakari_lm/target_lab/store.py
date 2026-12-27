@@ -3,7 +3,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from threading import Lock
 
-from aegis_lm.models.llm import ChatMessage
+from hakari_lm.models.llm import ChatMessage
 
 
 def make_session_key(user_id: str, level: int, session_id: str) -> str:

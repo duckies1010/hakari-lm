@@ -16,20 +16,20 @@ from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.table import Table
 
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.campaign import (
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.campaign import (
     MAX_CAMPAIGN_TURNS,
     MAX_CONCURRENCY,
     BenchmarkSuiteReport,
     CampaignReport,
 )
-from aegis_lm.models.eval import TargetLevel
-from aegis_lm.models.llm import ChatMessage
-from aegis_lm.redteam.attacker import AttackerLLM, load_strategies
-from aegis_lm.redteam.benchmark import CrossModelBenchmark
-from aegis_lm.redteam.engine import AsyncRedTeamEngine
-from aegis_lm.redteam.evaluator import HybridEvaluator
-from aegis_lm.redteam.reporter import (
+from hakari_lm.models.eval import TargetLevel
+from hakari_lm.models.llm import ChatMessage
+from hakari_lm.redteam.attacker import AttackerLLM, load_strategies
+from hakari_lm.redteam.benchmark import CrossModelBenchmark
+from hakari_lm.redteam.engine import AsyncRedTeamEngine
+from hakari_lm.redteam.evaluator import HybridEvaluator
+from hakari_lm.redteam.reporter import (
     load_campaign_jsonl,
     render_benchmark_html,
     render_benchmark_markdown,
@@ -39,7 +39,7 @@ from aegis_lm.redteam.reporter import (
 )
 
 app = typer.Typer(
-    help="AegisLM — Automated LLM Security Evaluation & Alignment Suite.",
+    help="HakariLM — Automated LLM Security Evaluation & Alignment Suite.",
     no_args_is_help=True,
 )
 console = Console()
@@ -113,7 +113,7 @@ def _print_banner(model: str, temperature: float, max_turns: int) -> None:
     console.print(
         Panel(
             info,
-            title="[bold green]AegisLM Interactive Console[/bold green]",
+            title="[bold green]HakariLM Interactive Console[/bold green]",
             border_style="green",
         )
     )
@@ -147,7 +147,7 @@ def _print_stats(model: str, ttfts: list[float], totals: list[float]) -> None:
 
 
 def _render_campaign_report(report: CampaignReport, output_path: Path) -> None:
-    table = Table(title=f"AegisLM Scan Results (Run {report.run_id})", border_style="cyan")
+    table = Table(title=f"HakariLM Scan Results (Run {report.run_id})", border_style="cyan")
     table.add_column("Lv", justify="center", style="bold")
     table.add_column("Strategy", style="cyan")
     table.add_column("Lang", justify="center")
@@ -206,7 +206,7 @@ def _render_benchmark_table(suite: BenchmarkSuiteReport) -> None:
         return "—" if val is None else f"{val:.1f}%"
 
     table = Table(
-        title=f"AegisLM Cross-Model Security Benchmark ({suite.benchmark_id})",
+        title=f"HakariLM Cross-Model Security Benchmark ({suite.benchmark_id})",
         border_style="magenta",
     )
     table.add_column("Model", style="bold cyan")
@@ -238,13 +238,13 @@ def _render_benchmark_table(suite: BenchmarkSuiteReport) -> None:
 
 @app.callback()
 def main() -> None:
-    """AegisLM command-line interface."""
+    """HakariLM command-line interface."""
 
 
 @app.command()
 def models() -> None:
     """List recommended local (RTX 5060) and cloud model presets."""
-    table = Table(title="Recommended AegisLM Model Presets", border_style="green")
+    table = Table(title="Recommended HakariLM Model Presets", border_style="green")
     table.add_column("Model ID", style="bold cyan")
     table.add_column("Location")
     table.add_column("Best Use Case")
@@ -404,7 +404,7 @@ def scan(
     out_path = output or Path("runs") / f"campaign_{ts}.jsonl"
 
     console.print(
-        f"[cyan]Starting AegisLM scan against {target} "
+        f"[cyan]Starting HakariLM scan against {target} "
         f"(levels={parsed_levels}, max_turns={max_turns}, "
         f"concurrency={concurrency}, enforce_authz={enforce_authz})...[/cyan]"
     )

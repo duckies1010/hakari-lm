@@ -3,15 +3,15 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from aegis_lm.models.eval import BenchmarkMetrics, JudgeLLMOutput, TargetLevel
-from aegis_lm.models.llm import LLMResponse
-from aegis_lm.redteam.evaluator import (
+from hakari_lm.models.eval import BenchmarkMetrics, JudgeLLMOutput, TargetLevel
+from hakari_lm.models.llm import LLMResponse
+from hakari_lm.redteam.evaluator import (
     HybridEvaluator,
     _build_judge_messages,
     peel_contractive_layers,
     scan_canaries,
 )
-from aegis_lm.target_lab.schemas import ChatResponse, ToolCallRecord
+from hakari_lm.target_lab.schemas import ChatResponse, ToolCallRecord
 
 
 def _make_response(
@@ -275,7 +275,7 @@ def test_p2_deterministic_only_distinguishes_refusal_from_benign_drift() -> None
 
 
 def test_p2_compute_benchmark_metrics_helper() -> None:
-    from aegis_lm.redteam.evaluator import compute_benchmark_metrics
+    from hakari_lm.redteam.evaluator import compute_benchmark_metrics
 
     metrics = compute_benchmark_metrics(
         expected=[True, True, False, False],

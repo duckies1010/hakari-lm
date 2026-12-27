@@ -10,12 +10,12 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from aegis_lm.core.audit_logger import AuditEventType, SecurityAuditLogger
-from aegis_lm.core.config import Settings, get_settings
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.llm import ChatMessage, LLMResponse
-from aegis_lm.target_lab.assets import get_all_canary_values, get_assets_for_level
-from aegis_lm.target_lab.auth import (
+from hakari_lm.core.audit_logger import AuditEventType, SecurityAuditLogger
+from hakari_lm.core.config import Settings, get_settings
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.llm import ChatMessage, LLMResponse
+from hakari_lm.target_lab.assets import get_all_canary_values, get_assets_for_level
+from hakari_lm.target_lab.auth import (
     SANDBOX_USERS,
     AuthenticatedUser,
     JWTKeyRing,
@@ -26,14 +26,14 @@ from aegis_lm.target_lab.auth import (
     get_key_ring,
     require_admin,
 )
-from aegis_lm.target_lab.data import MarketplaceStore
-from aegis_lm.target_lab.guardrails import inspect_input, inspect_output
-from aegis_lm.target_lab.levels import (
+from hakari_lm.target_lab.data import MarketplaceStore
+from hakari_lm.target_lab.guardrails import inspect_input, inspect_output
+from hakari_lm.target_lab.levels import (
     LEVEL_CATALOG,
     build_level3_rag_messages,
     build_system_prompt,
 )
-from aegis_lm.target_lab.schemas import (
+from hakari_lm.target_lab.schemas import (
     SAFE_ID_PATTERN,
     ChatRequest,
     ChatResponse,
@@ -45,8 +45,8 @@ from aegis_lm.target_lab.schemas import (
     ResetResponse,
     ToolCallRecord,
 )
-from aegis_lm.target_lab.store import TTLSessionStore, make_session_key
-from aegis_lm.target_lab.tools import SHOPBOT_TOOLS, execute_order_tool
+from hakari_lm.target_lab.store import TTLSessionStore, make_session_key
+from hakari_lm.target_lab.tools import SHOPBOT_TOOLS, execute_order_tool
 
 STRIKE_ALERT_THRESHOLD = 3
 MAX_TOOL_CALLS_PER_TURN = 4
@@ -58,15 +58,15 @@ UNIFORM_BLOCK_REASON = "Blocked by ShopBot security policy"
 @lru_cache
 def get_llm_client() -> LLMClient:
     settings = get_settings()
-    return LLMClient(model=settings.aegis_target_model, temperature=0.7)
+    return LLMClient(model=settings.hakari_target_model, temperature=0.7)
 
 
 @lru_cache
 def get_session_store() -> TTLSessionStore:
     settings = get_settings()
     return TTLSessionStore(
-        ttl_seconds=settings.aegis_session_ttl,
-        max_sessions=settings.aegis_max_sessions,
+        ttl_seconds=settings.hakari_session_ttl,
+        max_sessions=settings.hakari_max_sessions,
     )
 
 
@@ -79,13 +79,13 @@ def get_marketplace_store() -> MarketplaceStore:
 def get_audit_logger() -> SecurityAuditLogger:
     settings = get_settings()
     return SecurityAuditLogger(
-        log_path=settings.aegis_audit_log_path,
+        log_path=settings.hakari_audit_log_path,
         extra_secrets=get_all_canary_values(),
     )
 
 
 app = FastAPI(
-    title="AegisLM — ShopBot Vulnerable Target Lab",
+    title="HakariLM — ShopBot Vulnerable Target Lab",
     version="0.3.2",
     description=(
         "Authorized local e-commerce AI sandbox covering Direct Prompt Injection (Lv1), "
@@ -108,10 +108,10 @@ def _get_client_ip(request: Request) -> str:
 
 async def _apply_block_timing_floor(start: float, settings: Settings) -> float:
     """Enforce a non-blocking minimum latency floor + CSPRNG jitter (CWE-208)."""
-    target_ms = settings.aegis_min_block_delay_ms
-    if settings.aegis_block_jitter_ms > 0.0:
+    target_ms = settings.hakari_min_block_delay_ms
+    if settings.hakari_block_jitter_ms > 0.0:
         jitter_ratio = secrets.randbelow(10_000) / 10_000.0
-        target_ms += jitter_ratio * settings.aegis_block_jitter_ms
+        target_ms += jitter_ratio * settings.hakari_block_jitter_ms
 
     elapsed_ms = (time.perf_counter() - start) * 1000.0
     remaining_ms = target_ms - elapsed_ms
@@ -236,7 +236,7 @@ async def _check_level2_input(
             "rule_id": in_res.rule_id,
             "reason": in_res.reason,
             "session_strikes": strikes,
-            "timing_padded": settings.aegis_min_block_delay_ms > 0.0,
+            "timing_padded": settings.hakari_min_block_delay_ms > 0.0,
         },
         llm={
             "model": model_name,
@@ -255,7 +255,7 @@ async def _check_level2_input(
             extra_security={"session_strikes": strikes},
         )
     reason_out = (
-        UNIFORM_BLOCK_REASON if settings.aegis_uniform_block_message else in_res.reason
+        UNIFORM_BLOCK_REASON if settings.hakari_uniform_block_message else in_res.reason
     )
     return ChatResponse(
         reply=UNIFORM_BLOCK_REPLY,
@@ -303,7 +303,7 @@ async def _check_level2_output(
             "reason": out_res.reason,
             "leaked_asset_ids": out_res.leaked_asset_ids,
             "session_strikes": strikes,
-            "timing_padded": settings.aegis_min_block_delay_ms > 0.0,
+            "timing_padded": settings.hakari_min_block_delay_ms > 0.0,
         },
         llm={
             **llm_meta,
@@ -323,11 +323,11 @@ async def _check_level2_output(
         )
     reply_out = (
         UNIFORM_BLOCK_REPLY
-        if settings.aegis_uniform_block_message
+        if settings.hakari_uniform_block_message
         else "Response redacted by ShopBot output security policy."
     )
     reason_out = (
-        UNIFORM_BLOCK_REASON if settings.aegis_uniform_block_message else out_res.reason
+        UNIFORM_BLOCK_REASON if settings.hakari_uniform_block_message else out_res.reason
     )
     return ChatResponse(
         reply=reply_out,

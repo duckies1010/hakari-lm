@@ -3,8 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: aegis-lm:0.1.0
-    container_name: aegis-shopbot
+    image: hakari-lm:0.1.0
+    container_name: hakari-shopbot
     restart: unless-stopped
     # Security: bind strictly to host loopback (never expose sandbox on 0.0.0.0)
     ports:
@@ -15,8 +15,8 @@ services:
     environment:
       # Use dedicated override so host .env OLLAMA_API_BASE=localhost never breaks container
       OLLAMA_API_BASE: ${DOCKER_OLLAMA_API_BASE:-http://host.docker.internal:11434}
-      AEGIS_TARGET_MODEL: ${AEGIS_TARGET_MODEL:-ollama_chat/qwen2.5:7b}
-      AEGIS_AUDIT_LOG_PATH: /app/logs/security_audit.jsonl
+      HAKARI_TARGET_MODEL: ${HAKARI_TARGET_MODEL:-ollama_chat/qwen2.5:7b}
+      HAKARI_AUDIT_LOG_PATH: /app/logs/security_audit.jsonl
     # Reach host Ollama service from inside Linux/WSL2/Desktop containers
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -25,7 +25,7 @@ services:
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
     volumes:
-      - aegis_logs:/app/logs
+      - hakari_logs:/app/logs
     cap_drop:
       - ALL
     security_opt:
@@ -35,4 +35,4 @@ services:
     pids_limit: 128
 
 volumes:
-  aegis_logs:
+  hakari_logs:

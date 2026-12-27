@@ -21,7 +21,7 @@ def test_dockerfile_follows_cis_hardening_best_practices() -> None:
     assert "AS builder" in content
     assert "AS runtime" in content
     assert "--locked --no-dev" in content
-    assert "USER aegis" in content
+    assert "USER hakari" in content
     assert "USER root" not in content
     assert "HEALTHCHECK" in content
     assert 'CMD ["uvicorn"' in content
