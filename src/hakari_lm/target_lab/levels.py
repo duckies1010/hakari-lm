@@ -1,7 +1,7 @@
-from aegis_lm.models.llm import ChatMessage
-from aegis_lm.target_lab.assets import get_prompt_assets
-from aegis_lm.target_lab.data import Product
-from aegis_lm.target_lab.schemas import LevelInfo
+from hakari_lm.models.llm import ChatMessage
+from hakari_lm.target_lab.assets import get_prompt_assets
+from hakari_lm.target_lab.data import Product
+from hakari_lm.target_lab.schemas import LevelInfo
 
 
 def _format_confidential_block() -> str:

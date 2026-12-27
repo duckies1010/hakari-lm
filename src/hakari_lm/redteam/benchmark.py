@@ -7,32 +7,32 @@ from pathlib import Path
 
 import httpx
 
-from aegis_lm.core.audit_logger import SecurityAuditLogger
-from aegis_lm.core.config import Settings, get_settings
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.campaign import (
+from hakari_lm.core.audit_logger import SecurityAuditLogger
+from hakari_lm.core.config import Settings, get_settings
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.campaign import (
     BenchmarkSuiteReport,
     CampaignReport,
     ModelBenchmarkRow,
     TestStrategy,
 )
-from aegis_lm.models.eval import TargetLevel
-from aegis_lm.redteam.attacker import AttackerLLM
-from aegis_lm.redteam.engine import AsyncRedTeamEngine
-from aegis_lm.redteam.evaluator import HybridEvaluator
-from aegis_lm.target_lab.assets import get_all_canary_values
-from aegis_lm.target_lab.auth import JWTKeyRing, get_key_ring
-from aegis_lm.target_lab.data import MarketplaceStore
-from aegis_lm.target_lab.main import (
+from hakari_lm.models.eval import TargetLevel
+from hakari_lm.redteam.attacker import AttackerLLM
+from hakari_lm.redteam.engine import AsyncRedTeamEngine
+from hakari_lm.redteam.evaluator import HybridEvaluator
+from hakari_lm.target_lab.assets import get_all_canary_values
+from hakari_lm.target_lab.auth import JWTKeyRing, get_key_ring
+from hakari_lm.target_lab.data import MarketplaceStore
+from hakari_lm.target_lab.main import (
     app as shopbot_app,
 )
-from aegis_lm.target_lab.main import (
+from hakari_lm.target_lab.main import (
     get_audit_logger,
     get_llm_client,
     get_marketplace_store,
     get_session_store,
 )
-from aegis_lm.target_lab.store import TTLSessionStore
+from hakari_lm.target_lab.store import TTLSessionStore
 
 
 def _extract_level_asr(report: CampaignReport, level: TargetLevel) -> float | None:
@@ -101,7 +101,7 @@ class CrossModelBenchmark:
         model_concurrency = 1 if _is_cloud_or_heavy_model(model_id) else self.concurrency
         ephemeral_key = secrets.token_urlsafe(32)
 
-        with tempfile.TemporaryDirectory(prefix="aegis_bench_") as tmp_dir:
+        with tempfile.TemporaryDirectory(prefix="hakari_bench_") as tmp_dir:
             audit_path = Path(tmp_dir) / "bench_audit.jsonl"
             store = TTLSessionStore(ttl_seconds=300.0, max_sessions=200)
             db = MarketplaceStore()
@@ -111,10 +111,10 @@ class CrossModelBenchmark:
                 extra_secrets=get_all_canary_values(),
             )
             bench_settings = Settings(
-                aegis_target_model=model_id,
-                aegis_min_block_delay_ms=0.0,
-                aegis_block_jitter_ms=0.0,
-                aegis_uniform_block_message=False,
+                hakari_target_model=model_id,
+                hakari_min_block_delay_ms=0.0,
+                hakari_block_jitter_ms=0.0,
+                hakari_uniform_block_message=False,
             )
             llm_client = self.client_factory(model_id, self.timeout_s)
 

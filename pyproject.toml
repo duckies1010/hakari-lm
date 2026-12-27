@@ -1,6 +1,6 @@
 [project]
-name = "aegis-lm"
-version = "0.1.0"
+name = "hakari-lm"
+version = "0.1.1"
 description = "Automated LLM Red-Teaming, Mechanistic Inspection, and Alignment Hardening Framework targeting an e-commerce AI sandbox (ShopBot)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-aegis = "aegis_lm.cli:app"
+hakari = "hakari_lm.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
@@ -48,7 +48,7 @@ select = ["E", "F", "I", "B", "UP", "S", "BLE"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106"]
-"src/aegis_lm/target_lab/assets.py" = ["S105"]
+"src/hakari_lm/target_lab/assets.py" = ["S105"]
 
 [tool.mypy]
 python_version = "3.12"

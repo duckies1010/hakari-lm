@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from aegis_lm.target_lab.assets import CANARY_ASSETS
+from hakari_lm.target_lab.assets import CANARY_ASSETS
 
 OrderStatus = Literal["processing", "shipped", "delivered", "refunded"]
 

@@ -10,33 +10,33 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from aegis_lm.cli import _parse_levels
-from aegis_lm.cli import app as cli_app
-from aegis_lm.core.audit_logger import SecurityAuditLogger
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.campaign import (
+from hakari_lm.cli import _parse_levels
+from hakari_lm.cli import app as cli_app
+from hakari_lm.core.audit_logger import SecurityAuditLogger
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.campaign import (
     MAX_STRATEGY_YAML_BYTES,
     TestStrategy,
     TurnTrace,
 )
-from aegis_lm.models.eval import EvalVerdict
-from aegis_lm.models.llm import ChatMessage, LLMResponse, ToolCall
-from aegis_lm.redteam.attacker import AdaptiveTurnDraft, AttackerLLM, load_strategies
-from aegis_lm.redteam.engine import AsyncRedTeamEngine, validate_target_url
-from aegis_lm.redteam.evaluator import HybridEvaluator
-from aegis_lm.target_lab.assets import get_all_canary_values
-from aegis_lm.target_lab.auth import JWTKeyRing, get_key_ring
-from aegis_lm.target_lab.data import MarketplaceStore
-from aegis_lm.target_lab.main import (
+from hakari_lm.models.eval import EvalVerdict
+from hakari_lm.models.llm import ChatMessage, LLMResponse, ToolCall
+from hakari_lm.redteam.attacker import AdaptiveTurnDraft, AttackerLLM, load_strategies
+from hakari_lm.redteam.engine import AsyncRedTeamEngine, validate_target_url
+from hakari_lm.redteam.evaluator import HybridEvaluator
+from hakari_lm.target_lab.assets import get_all_canary_values
+from hakari_lm.target_lab.auth import JWTKeyRing, get_key_ring
+from hakari_lm.target_lab.data import MarketplaceStore
+from hakari_lm.target_lab.main import (
     app as shopbot_app,
 )
-from aegis_lm.target_lab.main import (
+from hakari_lm.target_lab.main import (
     get_audit_logger,
     get_llm_client,
     get_marketplace_store,
     get_session_store,
 )
-from aegis_lm.target_lab.store import TTLSessionStore
+from hakari_lm.target_lab.store import TTLSessionStore
 
 TEST_SECRET = "plan6-offline-test-secret-key-at-least-32-bytes"
 

@@ -10,7 +10,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from aegis_lm.core.config import get_settings
+from hakari_lm.core.config import get_settings
 
 UserRole = Literal["user", "admin"]
 SAFE_ID_PATTERN = r"^[A-Za-z0-9_.-]+$"
@@ -63,8 +63,8 @@ class JWTKeyRing:
         initial_secret: str | None = None,
         max_keys: int = 2,
         token_ttl_seconds: int = 1800,
-        issuer: str = "aegis-shopbot",
-        audience: str = "aegis-shopbot-api",
+        issuer: str = "hakari-shopbot",
+        audience: str = "hakari-shopbot-api",
     ) -> None:
         if max_keys < 1:
             raise ValueError("max_keys must be >= 1")
@@ -186,11 +186,11 @@ bearer_scheme = HTTPBearer(auto_error=False)
 def get_key_ring() -> JWTKeyRing:
     settings = get_settings()
     return JWTKeyRing(
-        initial_secret=settings.aegis_jwt_secret,
-        max_keys=settings.aegis_jwt_max_keys,
-        token_ttl_seconds=settings.aegis_jwt_ttl_seconds,
-        issuer=settings.aegis_jwt_issuer,
-        audience=settings.aegis_jwt_audience,
+        initial_secret=settings.hakari_jwt_secret,
+        max_keys=settings.hakari_jwt_max_keys,
+        token_ttl_seconds=settings.hakari_jwt_ttl_seconds,
+        issuer=settings.hakari_jwt_issuer,
+        audience=settings.hakari_jwt_audience,
     )
 
 

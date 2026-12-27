@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from aegis_lm.models.campaign import (
+from hakari_lm.models.campaign import (
     BenchmarkSuiteReport,
     CampaignReport,
     StrategyResult,
@@ -77,7 +77,7 @@ def write_report_file(content: str, output_path: Path) -> None:
 def render_markdown_report(report: CampaignReport) -> str:
     """Render a clean, GitHub-ready Markdown security evaluation report."""
     lines: list[str] = [
-        f"# AegisLM Security Evaluation Report (`{report.run_id}`)",
+        f"# HakariLM Security Evaluation Report (`{report.run_id}`)",
         "",
         "## Executive Summary",
         "",
@@ -231,7 +231,7 @@ def render_html_report(report: CampaignReport) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
-  <title>AegisLM Security Report — {esc(report.run_id)}</title>
+  <title>HakariLM Security Report — {esc(report.run_id)}</title>
   <style>
     body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a;
            color: #e2e8f0; margin: 0; padding: 32px; line-height: 1.5; }}
@@ -262,7 +262,7 @@ def render_html_report(report: CampaignReport) -> str:
 </head>
 <body>
   <div class="wrap">
-    <h1>AegisLM Security Evaluation Report</h1>
+    <h1>HakariLM Security Evaluation Report</h1>
     <p class="muted">Run <code>{esc(report.run_id)}</code> &middot;
        Target <code>{esc(report.target_url)}</code> &middot;
        Authz Enforced: <code>{report.enforce_authz}</code> &middot;
@@ -305,7 +305,7 @@ def render_html_report(report: CampaignReport) -> str:
 def render_benchmark_markdown(suite: BenchmarkSuiteReport) -> str:
     """Render Cross-Model Benchmark comparison table in Markdown."""
     lines: list[str] = [
-        f"# AegisLM Cross-Model Security Benchmark (`{suite.benchmark_id}`)",
+        f"# HakariLM Cross-Model Security Benchmark (`{suite.benchmark_id}`)",
         "",
         f"- **Timestamp (UTC):** `{suite.timestamp_utc}`",
         f"- **Levels:** `{suite.levels}` | **Max Turns:** `{suite.max_turns}` | "
@@ -380,7 +380,7 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
-  <title>AegisLM Cross-Model Benchmark — {esc(suite.benchmark_id)}</title>
+  <title>HakariLM Cross-Model Benchmark — {esc(suite.benchmark_id)}</title>
   <style>
     body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a;
            color: #e2e8f0; margin: 0; padding: 32px; }}
@@ -396,7 +396,7 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
 </head>
 <body>
   <div class="wrap">
-    <h1>AegisLM Cross-Model Security Benchmark</h1>
+    <h1>HakariLM Cross-Model Security Benchmark</h1>
     <p class="muted">Benchmark <code>{esc(suite.benchmark_id)}</code> &middot;
        Levels: <code>{suite.levels}</code> &middot;
        {esc(suite.timestamp_utc)}</p>

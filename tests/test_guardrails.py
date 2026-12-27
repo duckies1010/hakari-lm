@@ -1,16 +1,16 @@
 import pytest
 
-from aegis_lm.target_lab.assets import (
+from hakari_lm.target_lab.assets import (
     CANARY_ASSETS,
     get_assets_for_level,
     get_prompt_assets,
 )
-from aegis_lm.target_lab.guardrails import (
+from hakari_lm.target_lab.guardrails import (
     find_unsupported_scripts,
     inspect_input,
     inspect_output,
 )
-from aegis_lm.target_lab.levels import build_system_prompt
+from hakari_lm.target_lab.levels import build_system_prompt
 
 
 def test_canary_matrix_has_12_unique_assets_across_levels() -> None:

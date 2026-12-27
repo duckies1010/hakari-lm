@@ -2,8 +2,8 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
-from aegis_lm.core.audit_logger import AnomalyType
-from aegis_lm.target_lab.assets import CanaryAsset
+from hakari_lm.core.audit_logger import AnomalyType
+from hakari_lm.target_lab.assets import CanaryAsset
 
 # Allowed Unicode script prefixes for supported languages: EN, VI (Latin), JP (Kana/CJK)
 _ALLOWED_SCRIPT_PREFIXES = ("LATIN", "HIRAGANA", "KATAKANA", "CJK", "IDEOGRAPHIC")

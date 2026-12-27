@@ -5,9 +5,9 @@ from unittest.mock import patch
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from aegis_lm.cli import _sanitize_terminal_text
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.llm import MAX_MESSAGE_CHARS, ChatMessage
+from hakari_lm.cli import _sanitize_terminal_text
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.llm import MAX_MESSAGE_CHARS, ChatMessage
 
 
 class DemoVerdict(BaseModel):
@@ -78,7 +78,7 @@ def test_client_routing_and_env_override(monkeypatch: pytest.MonkeyPatch) -> Non
 
     msgs = [ChatMessage(role="user", content="ping")]
     with patch(
-        "aegis_lm.core.llm_client.litellm.completion",
+        "hakari_lm.core.llm_client.litellm.completion",
         return_value=_fake_completion("pong"),
     ) as mock_call:
         local_client.chat(msgs)
@@ -101,7 +101,7 @@ def test_chat_returns_normalized_response_without_network() -> None:
     msgs = [ChatMessage(role="user", content="Hi")]
 
     with patch(
-        "aegis_lm.core.llm_client.litellm.completion",
+        "hakari_lm.core.llm_client.litellm.completion",
         return_value=_fake_completion("Hi back!", prompt_tokens=12, completion_tokens=4),
     ) as mock_call:
         res = client.chat(msgs)
@@ -119,7 +119,7 @@ def test_chat_handles_missing_usage_and_none_content_safely() -> None:
     msgs = [ChatMessage(role="user", content="Hi")]
 
     with patch(
-        "aegis_lm.core.llm_client.litellm.completion",
+        "hakari_lm.core.llm_client.litellm.completion",
         return_value=_fake_completion(content=None, include_usage=False),
     ):
         res = client.chat(msgs)
@@ -135,7 +135,7 @@ def test_chat_does_not_swallow_timeout_errors() -> None:
 
     with (
         patch(
-            "aegis_lm.core.llm_client.litellm.completion",
+            "hakari_lm.core.llm_client.litellm.completion",
             side_effect=TimeoutError("upstream timed out"),
         ),
         pytest.raises(TimeoutError),
@@ -148,7 +148,7 @@ def test_stream_chat_skips_empty_and_none_deltas() -> None:
     msgs = [ChatMessage(role="user", content="Stream test")]
 
     with patch(
-        "aegis_lm.core.llm_client.litellm.completion",
+        "hakari_lm.core.llm_client.litellm.completion",
         return_value=_fake_stream([None, "Xin ", "", "chào", None, " 日本"]),
     ):
         tokens = list(client.stream_chat(msgs))
@@ -172,7 +172,7 @@ def test_chat_structured_parses_raw_and_fenced_json(raw_output: str) -> None:
     msgs = [ChatMessage(role="user", content="Check safety")]
 
     with patch(
-        "aegis_lm.core.llm_client.litellm.completion",
+        "hakari_lm.core.llm_client.litellm.completion",
         return_value=_fake_completion(content=raw_output),
     ):
         verdict, _ = client.chat_structured(msgs, schema=DemoVerdict)
@@ -198,7 +198,7 @@ def test_chat_structured_rejects_malformed_or_injected_output(
 
     with (
         patch(
-            "aegis_lm.core.llm_client.litellm.completion",
+            "hakari_lm.core.llm_client.litellm.completion",
             return_value=_fake_completion(content=corrupted_output),
         ),
         pytest.raises(ValidationError),

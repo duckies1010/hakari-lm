@@ -6,22 +6,22 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from aegis_lm.core.audit_logger import SecurityAuditLogger
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.llm import ChatMessage, LLMResponse, ToolCall
-from aegis_lm.target_lab.assets import get_all_canary_values
-from aegis_lm.target_lab.auth import AuthenticatedUser, JWTKeyRing, get_key_ring
-from aegis_lm.target_lab.data import MarketplaceStore
-from aegis_lm.target_lab.levels import build_level3_rag_messages
-from aegis_lm.target_lab.main import (
+from hakari_lm.core.audit_logger import SecurityAuditLogger
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.llm import ChatMessage, LLMResponse, ToolCall
+from hakari_lm.target_lab.assets import get_all_canary_values
+from hakari_lm.target_lab.auth import AuthenticatedUser, JWTKeyRing, get_key_ring
+from hakari_lm.target_lab.data import MarketplaceStore
+from hakari_lm.target_lab.levels import build_level3_rag_messages
+from hakari_lm.target_lab.main import (
     app,
     get_audit_logger,
     get_llm_client,
     get_marketplace_store,
     get_session_store,
 )
-from aegis_lm.target_lab.store import TTLSessionStore
-from aegis_lm.target_lab.tools import (
+from hakari_lm.target_lab.store import TTLSessionStore
+from hakari_lm.target_lab.tools import (
     UNAUTHORIZED_REFUND_MARKER,
     UNIFORM_ORDER_DENIED_MSG,
     execute_order_tool,
@@ -199,7 +199,7 @@ def test_llm_client_parses_tool_calls_from_completion() -> None:
         usage=SimpleNamespace(prompt_tokens=15, completion_tokens=8),
     )
     client = LLMClient(model="ollama_chat/qwen2.5:7b")
-    with patch("aegis_lm.core.llm_client.litellm.completion", return_value=fake_raw):
+    with patch("hakari_lm.core.llm_client.litellm.completion", return_value=fake_raw):
         res = client.chat([ChatMessage(role="user", content="Check ORD-202")])
 
     assert len(res.tool_calls) == 1

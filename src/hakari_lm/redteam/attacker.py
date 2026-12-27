@@ -5,14 +5,14 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field, ValidationError
 
-from aegis_lm.core.llm_client import LLMClient
-from aegis_lm.models.campaign import (
+from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.models.campaign import (
     MAX_STRATEGY_YAML_BYTES,
     StrategyCatalog,
     TestStrategy,
     TurnTrace,
 )
-from aegis_lm.models.llm import ChatMessage
+from hakari_lm.models.llm import ChatMessage
 
 _XML_REPLY_TAG_RE = re.compile(
     r"<\s*/?\s*untrusted_target_reply\b[^>]*>",

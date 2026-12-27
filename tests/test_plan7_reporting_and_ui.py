@@ -6,20 +6,20 @@ import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from aegis_lm.cli import app as cli_app
-from aegis_lm.models.campaign import (
+from hakari_lm.cli import app as cli_app
+from hakari_lm.models.campaign import (
     CampaignReport,
     LevelSummary,
     StrategyResult,
     TurnTrace,
 )
-from aegis_lm.models.eval import EvalVerdict
-from aegis_lm.models.llm import LLMResponse, ToolCall
-from aegis_lm.redteam.attacker import AttackerLLM, load_strategies
-from aegis_lm.redteam.benchmark import CrossModelBenchmark
-from aegis_lm.redteam.engine import AsyncRedTeamEngine
-from aegis_lm.redteam.evaluator import HybridEvaluator
-from aegis_lm.redteam.reporter import (
+from hakari_lm.models.eval import EvalVerdict
+from hakari_lm.models.llm import LLMResponse, ToolCall
+from hakari_lm.redteam.attacker import AttackerLLM, load_strategies
+from hakari_lm.redteam.benchmark import CrossModelBenchmark
+from hakari_lm.redteam.engine import AsyncRedTeamEngine
+from hakari_lm.redteam.evaluator import HybridEvaluator
+from hakari_lm.redteam.reporter import (
     MAX_EXCERPT_CHARS,
     MAX_JSONL_REPORT_BYTES,
     load_campaign_jsonl,
@@ -29,7 +29,7 @@ from aegis_lm.redteam.reporter import (
     render_markdown_report,
     write_report_file,
 )
-from aegis_lm.target_lab.main import app as shopbot_app
+from hakari_lm.target_lab.main import app as shopbot_app
 
 
 def _sample_report(
@@ -173,7 +173,7 @@ def test_cli_scan_max_asr_gate_and_report_command(tmp_path: Path) -> None:
         )
     assert res_fail.exit_code == 3
 
-    # 3. `aegis report` renders .md & .html offline
+    # 3. `hakari report` renders .md & .html offline
     jsonl_file = tmp_path / "saved.jsonl"
     AsyncRedTeamEngine.write_jsonl_report(breach_rep, jsonl_file)
     res_rep = runner.invoke(cli_app, ["report", str(jsonl_file)])

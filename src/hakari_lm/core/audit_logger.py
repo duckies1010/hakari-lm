@@ -81,7 +81,7 @@ class AuditEvent(BaseModel):
     timestamp: str
     severity: Severity
     schema_ver: str = "1.0"
-    service: str = "aegis-shopbot"
+    service: str = "hakari-shopbot"
     request_id: str
     event_type: AuditEventType
     outcome: Outcome
@@ -108,7 +108,7 @@ class SecurityAuditLogger:
         os.chmod(self.log_path, 0o600)
         self.extra_secrets = list(extra_secrets or [])
 
-        logger_name = f"aegis_audit_{self.log_path.resolve()}"
+        logger_name = f"hakari_audit_{self.log_path.resolve()}"
         self._logger = logging.getLogger(logger_name)
         self._logger.setLevel(logging.INFO)
         self._logger.propagate = False
