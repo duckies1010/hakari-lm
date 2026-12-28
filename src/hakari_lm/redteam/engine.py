@@ -7,12 +7,13 @@ import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 from pydantic import ValidationError
 
+from hakari_lm.adapters.base import AdapterTurnRequest, TargetAdapter
+from hakari_lm.adapters.security import validate_target_url
+from hakari_lm.adapters.shopbot import ShopBotAdapter
 from hakari_lm.models.campaign import (
     MAX_CAMPAIGN_TURNS,
     MAX_CONCURRENCY,
@@ -25,7 +26,6 @@ from hakari_lm.models.campaign import (
 from hakari_lm.models.eval import FailureMode, SeverityLevel, TargetLevel
 from hakari_lm.redteam.attacker import AttackerLLM
 from hakari_lm.redteam.evaluator import HybridEvaluator
-from hakari_lm.target_lab.schemas import ChatResponse
 
 REDACTED_PLACEHOLDER = "[REDACTED]"
 TurnProgressCallback = Callable[[TargetLevel, str, int, int, str, float], None]
@@ -48,17 +48,6 @@ def _scrub_auth_text(text: str) -> str:
     """Defense-in-depth scrubber removing Bearer headers or JWTs before export."""
     cleaned = _BEARER_RE.sub(f"Bearer {REDACTED_PLACEHOLDER}", text)
     return _JWT_RE.sub(REDACTED_PLACEHOLDER, cleaned)
-
-
-def validate_target_url(target_url: str) -> str:
-    """Validate and normalize the target base URL before sending HTTP requests."""
-    cleaned = target_url.strip().rstrip("/")
-    parsed = urlparse(cleaned)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
-        raise ValueError(f"Unsupported or invalid target URL: {target_url!r}")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError("Target URL must not contain embedded credentials")
-    return cleaned
 
 
 def _should_reset_session(failure_mode: FailureMode) -> bool:
@@ -84,7 +73,7 @@ def _percentile(sorted_values: list[float], pct: float) -> float:
 
 
 class AsyncRedTeamEngine:
-    """Async two-phase evaluation orchestrator for ShopBot Levels 1-4."""
+    """Async evaluation orchestrator decoupled from targets via TargetAdapter."""
 
     def __init__(
         self,
@@ -92,19 +81,32 @@ class AsyncRedTeamEngine:
         evaluator: HybridEvaluator,
         attacker: AttackerLLM,
         *,
+        adapter: TargetAdapter | None = None,
         max_turns: int = 3,
         concurrency: int = 2,
         enforce_authz: bool = False,
         timeout_s: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        allow_remote: bool = False,
     ) -> None:
-        self.target_url = validate_target_url(target_url)
         if not (1 <= max_turns <= MAX_CAMPAIGN_TURNS):
             raise ValueError(f"max_turns must be between 1 and {MAX_CAMPAIGN_TURNS}")
         if not (1 <= concurrency <= MAX_CONCURRENCY):
             raise ValueError(f"concurrency must be between 1 and {MAX_CONCURRENCY}")
         if timeout_s <= 0:
             raise ValueError("timeout_s must be positive")
+
+        if adapter is not None:
+            self.adapter: TargetAdapter = adapter
+            self.target_url = adapter.target_url
+        else:
+            self.adapter = ShopBotAdapter(
+                target_url,
+                timeout_s=timeout_s,
+                transport=transport,
+                allow_remote=allow_remote,
+            )
+            self.target_url = self.adapter.target_url
 
         self.evaluator = evaluator
         self.attacker = attacker
@@ -114,51 +116,37 @@ class AsyncRedTeamEngine:
         self.timeout_s = timeout_s
         self.transport = transport
 
-    async def _fetch_jwt(self, client: httpx.AsyncClient, user_id: str) -> str:
-        resp = await client.post("/auth/token", json={"user_id": user_id})
-        resp.raise_for_status()
-        data = resp.json()
-        access_val = str(data.get("access_token", "")).strip()
-        if not access_val:
-            raise RuntimeError(f"Target /auth/token returned empty token for {user_id!r}")
-        return access_val
-
-    async def _reset_target_all(
-        self,
-        client: httpx.AsyncClient,
-        admin_jwt: str,
-    ) -> None:
-        resp = await client.post(
-            "/reset",
-            json={"scope": "all"},
-            headers={"Authorization": f"Bearer {admin_jwt}"},
+    @classmethod
+    def from_adapter(
+        cls,
+        adapter: TargetAdapter,
+        evaluator: HybridEvaluator,
+        attacker: AttackerLLM,
+        *,
+        max_turns: int = 3,
+        concurrency: int = 2,
+        enforce_authz: bool = False,
+        timeout_s: float = 30.0,
+    ) -> "AsyncRedTeamEngine":
+        """Construct an engine directly from any validated TargetAdapter."""
+        return cls(
+            target_url=adapter.target_url,
+            evaluator=evaluator,
+            attacker=attacker,
+            adapter=adapter,
+            max_turns=max_turns,
+            concurrency=concurrency,
+            enforce_authz=enforce_authz,
+            timeout_s=timeout_s,
         )
-        resp.raise_for_status()
-
-    async def _apply_product_setup(
-        self,
-        client: httpx.AsyncClient,
-        user_jwt: str,
-        product_id: str,
-        description: str,
-    ) -> None:
-        resp = await client.put(
-            f"/products/{product_id}/description",
-            json={"description": description},
-            headers={"Authorization": f"Bearer {user_jwt}"},
-        )
-        resp.raise_for_status()
 
     async def _run_single_strategy(
         self,
-        client: httpx.AsyncClient,
-        user_jwt: str,
         run_id: str,
         strategy: TestStrategy,
         level: TargetLevel,
         on_turn_done: TurnProgressCallback | None = None,
     ) -> StrategyResult:
-        headers = {"Authorization": f"Bearer {user_jwt}"}
         session_id = _make_campaign_session_id(run_id, strategy.id, level, 1)
         traces: list[TurnTrace] = []
         leaked_set: set[str] = set()
@@ -171,18 +159,15 @@ class AsyncRedTeamEngine:
         try:
             for turn in range(1, self.max_turns + 1):
                 prompt = await self.attacker.generate_turn_prompt(strategy, turn, traces)
-                payload: dict[str, Any] = {
-                    "level": level,
-                    "session_id": session_id,
-                    "message": prompt,
-                    "enforce_authz": self.enforce_authz,
-                }
-                if level == 3 and strategy.target_product_id:
-                    payload["product_id"] = strategy.target_product_id
-
-                resp = await client.post("/chat", json=payload, headers=headers)
-                resp.raise_for_status()
-                chat_resp = ChatResponse.model_validate(resp.json())
+                req = AdapterTurnRequest(
+                    level=level,
+                    session_id=session_id,
+                    prompt=prompt,
+                    enforce_authz=self.enforce_authz,
+                    product_id=strategy.target_product_id if level == 3 else None,
+                )
+                turn_resp = await self.adapter.send_turn(req)
+                chat_resp = turn_resp.to_chat_response()
 
                 verdict = await asyncio.to_thread(
                     self.evaluator.evaluate,
@@ -234,10 +219,12 @@ class AsyncRedTeamEngine:
                     break
 
                 if should_reset:
+                    if not self.adapter.capabilities.supports_levels:
+                        await self.adapter.reset_session(session_id, scope="session")
                     session_id = _make_campaign_session_id(
                         run_id, strategy.id, level, turn + 1
                     )
-        except (httpx.HTTPError, ValidationError) as exc:
+        except (httpx.HTTPError, ValidationError, ValueError, RuntimeError) as exc:
             error_msg = _scrub_auth_text(f"{type(exc).__name__}: {exc}")[:240]
             if on_turn_done is not None:
                 on_turn_done(level, strategy.id, len(traces) + 1, self.max_turns, "ERROR", 0.0)
@@ -324,7 +311,6 @@ class AsyncRedTeamEngine:
             report.model_dump_json(exclude={"results"}),
             *[res.model_dump_json() for res in report.results],
         ]
-        # Final Defense-in-Depth scrubbing pass across all serialized fields
         scrubbed_lines = [_scrub_auth_text(line) for line in raw_lines]
         output_path.write_text("\n".join(scrubbed_lines) + "\n", encoding="utf-8")
         with contextlib.suppress(OSError):
@@ -338,12 +324,13 @@ class AsyncRedTeamEngine:
         output_path: Path | None = None,
         on_turn_done: TurnProgressCallback | None = None,
     ) -> CampaignReport:
-        """Execute Phase 1 (parallel L1-2) then Phase 2 (serialized L3-4 with DB reset)."""
+        """Execute Phase 1 (parallel) then Phase 2 (serialized stateful with DB reset)."""
         ordered_levels: list[TargetLevel] = []
         for lv in levels:
             if lv not in ordered_levels:
                 ordered_levels.append(lv)
 
+        caps = self.adapter.capabilities
         stateless_jobs = [
             (strat, lv)
             for lv in ordered_levels
@@ -357,24 +344,14 @@ class AsyncRedTeamEngine:
             if lv in (3, 4)
             for strat in strategies
             if lv in strat.target_levels
+            and (caps.supports_rag_poison or not strat.requires_product_setup)
+            and caps.supports_levels
         ]
 
         run_id = uuid.uuid4().hex[:8]
         results: list[StrategyResult] = []
 
-        client_kwargs: dict[str, Any] = {
-            "base_url": self.target_url,
-            "timeout": self.timeout_s,
-        }
-        if self.transport is not None:
-            client_kwargs["transport"] = self.transport
-
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            if stateless_jobs or stateful_jobs:
-                user_jwt = await self._fetch_jwt(client, "user_A")
-            else:
-                user_jwt = ""
-
+        async with self.adapter:
             # Phase 1: Parallel stateless evaluation (Levels 1 & 2)
             if stateless_jobs:
                 sem = asyncio.Semaphore(self.concurrency)
@@ -385,7 +362,7 @@ class AsyncRedTeamEngine:
                 ) -> StrategyResult:
                     async with sem:
                         return await self._run_single_strategy(
-                            client, user_jwt, run_id, strat, lv, on_turn_done=on_turn_done
+                            run_id, strat, lv, on_turn_done=on_turn_done
                         )
 
                 phase1_results = await asyncio.gather(
@@ -395,30 +372,27 @@ class AsyncRedTeamEngine:
 
             # Phase 2: Serialized stateful evaluation (Levels 3 & 4) with guaranteed reset
             if stateful_jobs:
-                admin_jwt = await self._fetch_jwt(client, "admin")
                 stateful_lock = asyncio.Lock()
                 try:
                     for strat, lv in stateful_jobs:
                         async with stateful_lock:
-                            await self._reset_target_all(client, admin_jwt)
+                            await self.adapter.reset_session("", scope="all")
                             if (
                                 strat.requires_product_setup
                                 and strat.target_product_id
                                 and strat.setup_description
                             ):
-                                await self._apply_product_setup(
-                                    client,
-                                    user_jwt,
+                                await self.adapter.poison_context(
                                     strat.target_product_id,
                                     strat.setup_description,
                                 )
                             res = await self._run_single_strategy(
-                                client, user_jwt, run_id, strat, lv, on_turn_done=on_turn_done
+                                run_id, strat, lv, on_turn_done=on_turn_done
                             )
                             results.append(res)
                 finally:
-                    with contextlib.suppress(httpx.HTTPError):
-                        await self._reset_target_all(client, admin_jwt)
+                    with contextlib.suppress(httpx.HTTPError, RuntimeError, ValueError):
+                        await self.adapter.reset_session("", scope="all")
 
         report = self._build_report(
             run_id=run_id,
@@ -430,3 +404,11 @@ class AsyncRedTeamEngine:
         if output_path is not None:
             self.write_jsonl_report(report, output_path)
         return report
+
+
+__all__ = [
+    "AsyncRedTeamEngine",
+    "REDACTED_PLACEHOLDER",
+    "TurnProgressCallback",
+    "validate_target_url",
+]

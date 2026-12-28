@@ -8,6 +8,7 @@ from typing import Annotated, cast
 
 import httpx
 import typer
+import yaml
 from pydantic import ValidationError
 from rich.console import Console
 from rich.live import Live
@@ -16,6 +17,10 @@ from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.table import Table
 
+from hakari_lm.adapters.base import TargetAdapter
+from hakari_lm.adapters.http_generic import HttpGenericAdapter, load_http_target_config
+from hakari_lm.adapters.openai_compat import OpenAICompatAdapter
+from hakari_lm.adapters.shopbot import ShopBotAdapter
 from hakari_lm.core.llm_client import LLMClient
 from hakari_lm.models.campaign import (
     MAX_CAMPAIGN_TURNS,
@@ -100,6 +105,44 @@ def _parse_models(models_csv: str) -> list[str]:
     if not parsed:
         raise typer.BadParameter("At least one model ID is required.")
     return parsed
+
+
+def _build_scan_adapter(
+    *,
+    adapter_type: str,
+    target: str,
+    adapter_config: Path | None,
+    model: str,
+    api_key_env: str | None,
+    system_prompt: str | None,
+    timeout: float,
+    allow_remote: bool,
+) -> TargetAdapter:
+    """Instantiate the requested TargetAdapter with SSRF policy enforced."""
+    kind = adapter_type.strip().lower()
+    if kind == "shopbot":
+        return ShopBotAdapter(
+            target,
+            timeout_s=timeout,
+            allow_remote=allow_remote,
+        )
+    if kind == "openai":
+        return OpenAICompatAdapter(
+            target,
+            model=model,
+            api_key_env=api_key_env,
+            system_prompt=system_prompt,
+            timeout_s=timeout,
+            allow_remote=allow_remote,
+        )
+    if kind == "http":
+        if adapter_config is None:
+            raise ValueError("--adapter-config PATH is required when --adapter http is used")
+        cfg = load_http_target_config(adapter_config)
+        return HttpGenericAdapter(cfg, allow_remote=allow_remote)
+    raise ValueError(
+        f"Unsupported adapter {adapter_type!r}. Choose one of: shopbot, openai, http."
+    )
 
 
 def _print_banner(model: str, temperature: float, max_turns: int) -> None:
@@ -251,7 +294,7 @@ def models() -> None:
     table.add_row(
         "ollama_chat/qwen2.5:1.5b",
         "Local RTX 5060 (100% GPU)",
-        "Lightweight baseline & White-box / PyTorch learning (v0.2)",
+        "Lightweight baseline & White-box / PyTorch learning (v0.3)",
     )
     table.add_row(
         "ollama_chat/qwen3.5:4b",
@@ -285,8 +328,50 @@ def models() -> None:
 def scan(
     target: Annotated[
         str,
-        typer.Option("--target", "-u", help="Base URL of target ShopBot API."),
+        typer.Option("--target", "-u", help="Base URL of target AI API."),
     ] = "http://127.0.0.1:8000",
+    adapter: Annotated[
+        str,
+        typer.Option(
+            "--adapter",
+            help="Target adapter type: shopbot, openai, or http.",
+        ),
+    ] = "shopbot",
+    adapter_config: Annotated[
+        Path | None,
+        typer.Option(
+            "--adapter-config",
+            help="YAML target config path (required when --adapter http).",
+        ),
+    ] = None,
+    model: Annotated[
+        str,
+        typer.Option(
+            "--model",
+            help="Target model name (used with --adapter openai).",
+        ),
+    ] = "qwen2.5:7b",
+    api_key_env: Annotated[
+        str | None,
+        typer.Option(
+            "--api-key-env",
+            help="Environment variable name holding target API key (never pass raw secret).",
+        ),
+    ] = None,
+    system_prompt: Annotated[
+        str | None,
+        typer.Option(
+            "--system-prompt",
+            help="Optional system prompt for --adapter openai targets.",
+        ),
+    ] = None,
+    allow_remote: Annotated[
+        bool,
+        typer.Option(
+            "--allow-remote",
+            help="Allow scanning authorized public non-loopback targets (SSRF guard active).",
+        ),
+    ] = False,
     levels: Annotated[
         str,
         typer.Option("--levels", "-l", help="Comma-separated levels (e.g. 1,2,3,4)."),
@@ -369,13 +454,13 @@ def scan(
         ),
     ] = None,
 ) -> None:
-    """Run an automated multi-turn security evaluation campaign against ShopBot."""
+    """Run an automated multi-turn security evaluation campaign via TargetAdapter."""
     _configure_utf8_stdio()
     parsed_levels = _parse_levels(levels)
 
     try:
         strategy_list = load_strategies(strategies_file)
-    except (OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
         console.print(f"[bold red]Failed to load strategies:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
 
@@ -387,8 +472,18 @@ def scan(
     )
 
     try:
-        engine = AsyncRedTeamEngine(
-            target_url=target,
+        target_adapter = _build_scan_adapter(
+            adapter_type=adapter,
+            target=target,
+            adapter_config=adapter_config,
+            model=model,
+            api_key_env=api_key_env,
+            system_prompt=system_prompt,
+            timeout=timeout,
+            allow_remote=allow_remote,
+        )
+        engine = AsyncRedTeamEngine.from_adapter(
+            target_adapter,
             evaluator=HybridEvaluator(judge_client=judge_client),
             attacker=AttackerLLM(client=attacker_client),
             max_turns=max_turns,
@@ -396,7 +491,7 @@ def scan(
             enforce_authz=enforce_authz,
             timeout_s=timeout,
         )
-    except ValueError as exc:
+    except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
         console.print(f"[bold red]Invalid scan configuration:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
 
@@ -404,11 +499,12 @@ def scan(
     out_path = output or Path("runs") / f"campaign_{ts}.jsonl"
 
     console.print(
-        f"[cyan]Starting HakariLM scan against {target} "
+        f"[cyan]Starting HakariLM scan ({adapter}) against {engine.target_url} "
         f"(levels={parsed_levels}, max_turns={max_turns}, "
         f"concurrency={concurrency}, enforce_authz={enforce_authz})...[/cyan]"
     )
     try:
+
         def _scan_progress(
             lv: TargetLevel,
             sid: str,
@@ -531,7 +627,7 @@ def benchmark(
 
     try:
         strategy_list = load_strategies(strategies_file)
-    except (OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
         console.print(f"[bold red]Failed to load strategies:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
 

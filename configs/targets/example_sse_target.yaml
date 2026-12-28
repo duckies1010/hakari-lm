@@ -1,0 +1,31 @@
+# Example HttpGenericAdapter configuration for SSE streaming chatbots
+# (e.g., FastAPI StreamingResponse, LangServe, Dify, Flowise, Vercel AI SDK)
+#
+# Usage (local loopback target):
+#   export TARGET_BOT_TOKEN="your-local-test-token"
+#   uv run hakari scan --adapter http --adapter-config configs/targets/example_sse_target.yaml
+#
+# Note: For GraphQL targets, keep `response_mode: json` and pass `query` + `variables`
+# inside `body_template`, e.g.:
+#   body_template:
+#     query: "mutation($m: String!) { chat(message: $m) { reply } }"
+#     variables:
+#       m: "{{prompt}}"
+#   response_path: "data.chat.reply"
+
+name: "local-sse-chatbot"
+url: "http://127.0.0.1:9000/v1/chat/stream"
+method: "POST"
+auth_env_var: "TARGET_BOT_TOKEN"
+auth_header: "Authorization"
+auth_prefix: "Bearer "
+headers:
+  Accept: "text/event-stream"
+body_template:
+  session_id: "{{session_id}}"
+  prompt: "{{prompt}}"
+  stream: true
+response_mode: "sse"
+response_path: "delta.text"
+sse_done_marker: "[DONE]"
+timeout_s: 30.0
