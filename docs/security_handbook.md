@@ -395,3 +395,102 @@ Khi hoàn tất `AegisLM v0.1.0` và quay sang cày **PortSwigger**, bạn đã 
 | `attacker.py`: `yaml.safe_load()` (`S506`) + `yaml.parse()` `AliasEvent` anti-Billion-Laughs + 1 MiB cap | **Insecure Deserialization** & **DoS** |
 | `auth.py` & `main.py`: `secrets` (CSPRNG) vs `random` (`MT19937`), `secrets.compare_digest` | **Cryptographic & Token Predictability** (CTF Crypto / Session Prediction) |
 | `ui/app.js`: In-memory JWT closure vs `localStorage` / `HttpOnly; SameSite` cookies | **CSRF & Client-Side Storage Security** |
+| `adapters/security.py`: CIDR blocklist, IPv4-mapped IPv6, NAT64, `follow_redirects=False` | **Server-Side Request Forgery (SSRF — Practitioner)** |
+| `adapters/http_generic.py`: Single-pass `re.sub`, no `getattr()`, block `_` dunder paths | **Server-Side Template Injection (SSTI) / Unsafe Reflection** |
+| `adapters/security.py` & `http_generic.py`: CRLF control-char block, forbidden `Host`/`Content-Length`/`Transfer-Encoding` | **HTTP Host Header Attacks & HTTP Request Smuggling** |
+
+---
+
+## 9. Plan 10 Deep-Dive: Kiến Trúc `TargetAdapter`, Phòng Thủ SSRF (`CWE-918`) & DNS Bulkhead
+
+### 9.1 Kiến trúc Pluggable (`TargetAdapter` Protocol) & Độ phủ thực tế
+* **Tách bộ não khỏi đích mẫu:** `AsyncRedTeamEngine` tách hoàn toàn khỏi `ShopBot` thông qua `TargetAdapter` (`@runtime_checkable typing.Protocol`). `ShopBot` đóng vai *Reference Benchmark Sandbox* chuẩn đối chứng, còn `hakari scan` quét được mọi chatbot/API ngoài đời.
+* **Độ phủ 4 Adapter (~98–99% hệ thống AI thực tế, 0 thư viện ngoài thêm vào):**
+  * `shopbot`: Sandbox nội bộ đầy đủ 4–5 levels, RAG poison, authz toggle, DB state snapshot.
+  * `openai`: Mọi server chuẩn `/v1/chat/completions` (Ollama, vLLM, LM Studio, LiteLLM, OpenAI, Groq, DeepSeek, OpenRouter, Together, Azure OpenAI).
+  * `http` *(YAML, hỗ trợ `response_mode: json | sse | text` + `auth_header`/`auth_prefix` linh hoạt)*: Phủ mọi **REST JSON API**, **GraphQL (`/graphql`)**, **Anthropic `/v1/messages` (`x-api-key`)**, **Gemini REST**, **Plain-Text API**, và toàn bộ chatbot **SSE Streaming (`text/event-stream`)** như **Dify, Flowise, LangServe, FastAPI `StreamingResponse`, Vercel AI SDK** — không sửa 1 dòng code Python!
+  * `PythonCallableAdapter` *(Python SDK in-memory, không mở import động từ CLI để chống Arbitrary Code Execution)*: Cắm trực tiếp vào **LangGraph, CrewAI, LlamaIndex, AutoGen, HuggingFace pipeline**, hoặc bọc 5 dòng Python cho **WebSocket / gRPC / OAuth2 nhiều bước** của doanh nghiệp (~1–2% còn lại)!
+* **`AdapterCapabilities`:** Khai báo rõ năng lực đích (`supports_levels`, `supports_rag_poison`, `supports_authz_toggle`, `supports_state_snapshot`) để engine bỏ qua sạch sẽ các bước đặc thù `ShopBot` khi quét endpoint black-box.
+
+### 9.2 Phòng thủ SSRF (`CWE-918`) — Chủ thể thật, Scope 2 tầng & Danh sách IP cấm
+* **Phân biệt 2 chủ thể hay nhầm:**
+  1. **SSRF tầng Tool (`HakariLM` Plan 10):** Chính client `httpx` của công cụ (khi chạy trên máy chủ cloud/CI nội bộ) bị truyền URL độc làm "tay sai" gọi hộ vào mạng riêng / Cloud Metadata (chưa có LLM nào chạy!).
+  2. **Agentic SSRF:** AI Agent có tool `fetch_url(url)` bị Prompt Injection lừa gọi vào địa chỉ nội bộ.
+  -> Cả hai đều vá bằng **cùng một hàm `validate_target_url()`**.
+* **Chính sách 2 tầng Scope (*Safe-by-Default*):**
+  * **Mặc định (`allow_remote=False`):** *Chốt an toàn* — **MỌI IP (`all`)** phân giải ra đều phải là **`loopback`** (`127.0.0.1` / `::1`), tránh bắn nhầm ra ngoài Internet hoặc lọt domain trả về 2 IP hỗn hợp `["127.0.0.1", "10.0.0.5"]`.
+  * **Mở rộng tường minh (`--allow-remote`):** **MỌI IP** phân giải ra đều phải là IP công cộng thật (`is_global`), **chặn sạch toàn bộ dải nội bộ/đặc biệt** (nếu domain trả 1 IP sạch + 1 IP nội bộ -> **CHẶN LUÔN**):
+
+| Dải IP (CIDR) | Bản chất mạng | Lý do BẮT BUỘC chặn khi `allow_remote=True` |
+| :--- | :--- | :--- |
+| **`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`** | Mạng riêng nội bộ (RFC 1918, VPC, Docker bridge) | Ngăn quét Database, Redis, Admin Panel nội bộ hoặc container khác cùng host. |
+| **`127.0.0.0/8`, `::1/128`** | Loopback (chính máy chạy `HakariLM`) | Ngăn domain bên ngoài trỏ về `127.0.0.1` / `127.0.0.2` tự tấn công port nội bộ. |
+| **`0.0.0.0/8`** | Unspecified (*"máy hiện tại"*) | Trên Linux/WSL, `http://0.0.0.0:8000` tự nối thẳng về `127.0.0.1:8000` -> mẹo lách bộ lọc chỉ chặn `127.0.0.1`! |
+| **`169.254.0.0/16`, `fe80::/10`** | Link-Local (IPv4 / IPv6) | Chứa **`169.254.169.254`** — Cloud Metadata của **AWS, GCP, Azure** (chứa IAM credentials!). |
+| **`100.64.0.0/10`** | CGNAT (Carrier-Grade NAT / Tailscale) | Chứa **`100.100.100.200`** — Cloud Metadata của **Alibaba Cloud** (nằm ngoài RFC 1918!). |
+| **`fc00::/7`** *(gồm `fd00::/8`)* | IPv6 nội bộ (ULA) | VPC nội bộ IPv6 và chứa **`fd00:ec2::254`** (AWS Metadata bản IPv6!). |
+| **`64:ff9b::/96`, `2002::/16`** | NAT64 & 6to4 IPv6-to-IPv4 tunneling | Định tuyến ngầm về IPv4 nội bộ ở gateway dù `ip.is_global` trên Python 3.12 trả `True`! |
+
+### 9.3 Bốn Đường Bypass SSRF Kinh Điển & Cách Trị Chuẩn
+1. **Hóa trang số học IPv4 (Decimal / Hex / Octal / Short):** `http://2130706433` = `http://0x7f000001` = `http://0177.0.0.1` = `http://127.1` đều là `127.0.0.1` (tương tự `2852039166` = `169.254.169.254`). -> **Không bao giờ so sánh chuỗi**; luôn phân giải qua `socket.getaddrinfo()` rồi kiểm tra bằng `ipaddress.ip_address()`.
+2. **IPv4-Mapped IPv6 (`::ffff:169.254.169.254`):** Python phân loại là `IPv6Address` (nên bỏ qua nhánh `isinstance(ip, IPv4Address)`, và `::ffff:127.0.0.1.is_loopback` trả `False`!). -> **Bắt buộc lột vỏ:** `if isinstance(ip, IPv6Address) and ip.ipv4_mapped is not None: ip = ip.ipv4_mapped`.
+3. **NAT64 (`64:ff9b::169.254.169.254`):** Cái bẫy cực độc trong Python 3.12: `ip.ipv4_mapped` là `None`, `ip.is_private` là `False`, nhưng **`ip.is_global` lại là `True`**! -> Phải kiểm tra song song cả **danh sách `BLOCKED_NETWORKS` tường minh** (chứa `64:ff9b::/96` và `2002::/16`) lẫn các cờ chuẩn của `ipaddress`.
+4. **HTTP `301/302/307` Redirect Bypass:** Domain công cộng vượt qua vòng DNS rồi trả `302 Location: http://169.254.169.254/...`. -> Khóa cứng **`follow_redirects=False`** trên mọi `httpx.AsyncClient` **VÀ** kiểm tra tường minh `300 <= resp.status_code < 400` (vì `httpx.Response.raise_for_status()` **không** tự ném lỗi cho mã `3xx`!).
+
+### 9.4 An Toàn Template, YAML, Response Path & RAM (`HttpGenericAdapter`)
+* **Template Double-Expansion & `MAX_TEMPLATE_DEPTH = 10`:**
+  * *Bẫy:* Viết nối tiếp `.replace("{{prompt}}", prompt).replace("{{session_id}}", sid)`. Nếu `prompt` chứa nguyên văn chữ `"{{session_id}}"`, lượt `.replace()` thứ 2 sẽ bung nhầm biến nội bộ ngay bên trong văn bản prompt (vi phạm tách biệt *Data* và *Code/Syntax*!).
+  * *Cách trị:* Thay thế **1 lượt duy nhất (*Single-Pass*)** bằng `re.sub(r"\{\{(prompt|session_id)\}\}", lambda m: mapping[m.group(1)], text)` — phần chữ mới chèn không bao giờ bị quét lại! Kèm trần đệ quy `MAX_TEMPLATE_DEPTH = 10` chống `RecursionError` trên YAML lồng sâu.
+* **YAML Alias Expansion Bomb ("Billion Laughs"):**
+  * `yaml.safe_load()` chỉ chặn thực thi hàm Python (`!!python/object`), **không chặn** anchor/alias `&a` / `*a` (file 300 bytes nhân 10 qua 9 tầng thành $10^9$ phần tử làm nổ RAM!).
+  * *Cách trị:* Quét luồng sự kiện `yaml.parse()` chặn mọi `yaml.AliasEvent` trước khi gọi `yaml.safe_load()`.
+* **Attribute Traversal / Unsafe Reflection (`CWE-470`) trong `response_path`:**
+  * *Bẫy:* Dùng `getattr(current, part)` làm fallback cho phép đường dẫn kiểu `__class__.__init__.__globals__` thoát khỏi vùng dữ liệu JSON và leo vào thuộc tính nội bộ Python.
+  * *Phân biệt chuẩn Taxonomy (quan trọng cho Pentest Report / Phỏng vấn):* **Không nhầm với Privilege Escalation (leo quyền user → admin như Level 4 IDOR)!**
+    * Root cause là **Unsafe Reflection / Attribute Traversal (`CWE-470`)**.
+    * Khi chỉ đọc thuộc tính (không gọi hàm `()`): tác động là **Information Disclosure** (rò rỉ cấu trúc nội bộ / biến RAM trong `__globals__` nếu gặp pure-Python object).
+    * Khi kết hợp nơi cho phép gọi hàm (như Jinja2 SSTI): dẫn tới **RCE** — và từ RCE mới có thể bước sang **Privilege Escalation** trên OS.
+  * *Cách trị:* Cấm tuyệt đối `getattr()`, chỉ đi qua `dict[key]` và `list[int]` (`0 <= i < len`), cấm segment bắt đầu bằng `_`, trần `16` cấp.
+* **Unbounded Chunked Response OOM:**
+  * `Transfer-Encoding: chunked` không gửi `Content-Length` -> `resp.json()` hút hết 500 MB vào RAM gây OOM.
+  * *Cách trị:* Đọc cuốn chiếu bằng `async with client.stream(...)` + `resp.aiter_bytes()`, cắt cứng ngay khi vượt **`2 MiB`**.
+
+### 9.5 Bảo Vệ Secret Tầng Linux OS/CLI & Scrubbing Ngoại Lệ
+* **Tại sao CẤM `--api-key <secret>` trên CLI, chỉ dùng `--api-key-env <ENV_NAME>`?**
+  * **`/proc/<PID>/cmdline`** (nơi `ps aux`, `top` đọc): quyền mặc định Linux là **`0444` (`-r--r--r--`)** -> **mọi user khác** trên máy đều thấy nguyên key trong tham số dòng lệnh! Ngoài ra còn bị ghi văn bản thường vào **`~/.bash_history`** và log dòng lệnh của CI.
+  * **`/proc/<PID>/environ`** (biến môi trường tiến trình): quyền mặc định Linux là **`0400` (`-r--------`)** -> **chỉ chủ tiến trình (và root)** mới đọc được.
+  * **Regex tên biến `^[A-Z][A-Z0-9_]{1,63}$`:** Chốt chống lỗi người dùng dán nhầm giá trị key thật (`sk-proj-...`) vào `--api-key-env` hoặc YAML `auth_env_var`.
+  * *(Cấp doanh nghiệp cao hơn: đọc từ file quyền `0400` như Docker Secrets `/run/secrets/...` hoặc Vault/KMS để tránh tiến trình con kế thừa `environ`.)*
+* **3 cửa rò rỉ ngầm vào Log/Exception:** Tự ghép `headers` vào thông báo lỗi khi debug, server đích echo ngược token trong body `401`/`500`, hoặc key nằm trong URL query string -> luôn chạy **`scrub_secret_value(text, secret)`** thay bằng `[REDACTED]` trước khi ném exception hoặc ghi JSONL.
+
+### 9.6 Async DNS, Thread Pool Exhaustion, Bulkhead Pattern & Lộ Trình Upgrade Production
+* **Bẫy đóng băng Event Loop & giới hạn Thread Pool:**
+  * `socket.getaddrinfo()` là lời gọi C đồng bộ -> gọi trực tiếp trong `async def` đóng băng toàn bộ `MainThread`.
+  * *So sánh kích thước Pool mặc định:* FastAPI (`anyio`) mặc định **40 threads**; Python chuẩn `asyncio.to_thread()` (`ThreadPoolExecutor`) có **`min(32, cpu_count + 4)` threads** (VD máy 16 luồng = 20 threads, tối đa 32).
+  * *Lưu ý sâu:* Dù `asyncio.wait_for(..., timeout=5.0)` trả lỗi kịp về `MainThread`, **Python không thể `kill()` OS thread** đang kẹt trong hàm C `getaddrinfo()` cho tới khi OS resolver tự timeout (~5–15s) -> nếu dùng chung pool mặc định sẽ gây **Thread Pool Exhaustion** lan sang Evaluator / File I/O!
+* **Kiến trúc chốt trong `HakariLM` (Mức 1 — *Bulkhead Pattern*):**
+  * Tách riêng khoang **`ThreadPoolExecutor(max_workers=8, thread_name_prefix="hakari-dns")`** + per-loop **`asyncio.Semaphore(8)`** (lưu bằng `WeakKeyDictionary` theo event loop, dọn sạch khi thoát qua `atexit`) trong `adapters/security.py`.
+  * *Lợi ích:* Cô lập hoàn toàn DNS treo khỏi default executor; **0 thư viện C ngoài**; tương thích 100% `/etc/hosts`, Docker DNS nội bộ, WSL, Linux, Windows.
+* **2 Ngưỡng Kích Hoạt (*Upgrade Triggers*) cho Production quy mô lớn:**
+  1. **Mức 3 — Dedicated Egress Proxy (Stripe Smokescreen / Envoy) hoặc IP Pinning:** Cần khi triển khai `HakariLM` thành **Web SaaS đa người dùng trên Cloud** nhận URL tự do từ người lạ ngoài Internet -> triệt tiêu triệt để **DNS Rebinding (TOCTOU)**.
+  2. **Mức 2 — Pure-Async DNS (`aiodns` / `c-ares` trên UDP/TCP 53):** Chỉ cần khi 1 tiến trình phải quét **hàng trăm–nghìn domain KHÁC NHAU mỗi giây** (web crawler); đổi lại phải chịu thêm C-extension (`pycares`), lệch `/etc/hosts` & Docker DNS, và ràng buộc `SelectorEventLoop` trên Windows.
+* **Chống Header Injection & Request Smuggling:** Chặn mọi ký tự điều khiển (`ord < 0x20` hoặc `0x7f`, đặc biệt `\r\n`) trong URL & header YAML (chỉ siết URL/Header — **không** đụng tới `prompt` trong JSON body -> ~0% False Positive, đúng RFC 3986/9110 & WHATWG Fetch `Forbidden Header Names`); cấm YAML ghi đè `Host` (nếu cần test virtual host local -> cấu hình `/etc/hosts` thay vì đục lỗ), `Content-Length`, `Transfer-Encoding`, `Connection`.
+
+### 9.7 Kiến Trúc Phần Mềm & Kỹ Thuật Python Hiện Đại trong Plan 10
+* **`typing.Protocol` vs. `abc.ABC` (*Structural* vs. *Nominal Subtyping*):** `ABC` ép kế thừa cứng `class X(Base)` (kiểm tra theo "hộ khẩu"); `Protocol` (`PEP 544`) chỉ kiểm tra theo hình dáng phương thức (*không cần kế thừa*, `mypy` vẫn kiểm tra tĩnh 100%) -> cực thoáng cho plugin bên ngoài và viết Fake/Mock trong test. Chỉ dùng `ABC` khi nhiều class con cần dùng chung logic ở lớp cha.
+* **`@dataclass(frozen=True)` cho `AdapterCapabilities` (*Immutability*):** Ép đối tượng cấu hình năng lực đích thành **chỉ-đọc** (ngăn lỗi *Shared Mutable State* khi sửa nhầm biến class dùng chung, và an toàn đa luồng không cần `Lock`).
+* **Async Context Manager (`async with adapter:` -> `__aenter__` / `__aexit__` + `typing.Self`):** `httpx.AsyncClient` giữ **TCP Connection Pool (Keep-Alive)** để tái sử dụng kết nối; `async with` đảm bảo `await self.close()` luôn chạy kể cả khi crash / `Ctrl+C`, ngăn rò rỉ **File Descriptor** chạm trần `ulimit -n` (`1.024` FD -> `OSError: Too many open files`). `-> Self` giúp `mypy`/IDE giữ nguyên kiểu class cụ thể.
+* **Stateful vs. Stateless Target Server & Local LRU (`OrderedDict`):** `ShopBot` server là *Stateful* (tự nhớ lịch sử theo `session_id`), còn OpenAI `/v1/chat/completions` & Ollama là *Stateless* (không nhớ lượt cũ) -> `OpenAICompatAdapter` đứng giữa giữ lịch sử trong `OrderedDict` (LRU tối đa `200` sessions × `20` turns) và **gửi kèm lại cả mảng `[system, user_1, assistant_1, user_2]`** ở mỗi lượt; khi Engine gọi `reset_session()` sẽ tự xóa key tương ứng.
+* **Per-Loop `asyncio.Semaphore` bằng `WeakKeyDictionary` & `atexit`:** Không bao giờ tạo `asyncio.Semaphore()` làm biến toàn cục ở đầu module (mỗi test `pytest-asyncio` sinh Event Loop mới -> dễ văng lỗi *bound to a different event loop*). Lưu `{loop: Semaphore}` trong `WeakKeyDictionary` để tự dọn sạch khỏi RAM khi loop đóng (0% Memory Leak); gắn `atexit.register()` để tắt gọn pool `hakari-dns` khi chương trình thoát.
+* **Deterministic Offline Testing (DI):** Kết hợp `httpx.ASGITransport` (ShopBot in-RAM), `httpx.MockTransport` (giả lập `302`/OOM/`500`), và injectable `resolver: DNSResolver` (giả lập IPv4-mapped/NAT64/DNS treo) -> 100% test offline, 0 flaky.
+
+### 9.8 Kiến Thức Mạng & Bảo Mật Mở Rộng (Tầm Senior / Production)
+* **DNS Rebinding (TOCTOU):** Tên miền đặt `TTL=0` trả IP công cộng sạch ở lúc kiểm tra (*Time-of-Check*), rồi đổi sang `169.254.169.254` vài ms sau khi `httpx` hỏi lại DNS để mở TCP (*Time-of-Use*). Trị triệt để ở SaaS bằng **IP Pinning** hoặc **Dedicated Egress Proxy** + `NetworkPolicy`.
+* **TLS SNI (*Server Name Indication*) khi làm IP Pinning:** Vì hàng nghìn website chia sẻ chung 1 IP (*Virtual Hosting*), khi nối thẳng TCP tới IP đã duyệt bắt buộc phải gửi `server_hostname` trong `TLS ClientHello` (để lấy đúng chứng chỉ SSL) **và** giữ nguyên HTTP header `Host`.
+* **Dual-Stack (IPv4 + IPv6) & Happy Eyeballs (`RFC 8305`):** Client hiện đại đua mở kết nối song song cả bản ghi `A` lẫn `AAAA` -> bắt buộc kiểm tra `all()` mọi IP trả về, không bao giờ chỉ kiểm tra `ips[0]`.
+* **AWS IMDSv1 vs. IMDSv2 (*Defense in Depth*, bài học Capital One 2019):**
+  * IMDSv1 chỉ cần 1 lệnh `GET` -> dễ bị khai thác qua SSRF đơn giản.
+  * IMDSv2 bắt buộc **2 bước (`PUT /latest/api/token` + header `X-aws-ec2-metadata-token-ttl-seconds` -> lấy token gắn vào `GET`)**, chặn mọi request có **`X-Forwarded-For`** (chống Open WAF/Proxy kiểu Capital One), và đặt **`IP TTL = 1 hop`** (token tự hủy nếu nhảy qua router/proxy trung gian).
+  * *Truth-Mode (95% / 5%):* IMDSv2 chặn sạch **~95% SSRF bị giới hạn** ngoài đời (GET-only, tải ảnh từ URL, `302 Redirect`, Open Proxy), **NHƯNG không tự chặn được ~5%** trường hợp kẻ tấn công có RCE hoặc điều khiển tự do cả `PUT` + custom headers (như `HttpGenericAdapter`!) -> bắt buộc phải kết hợp **cả SSRF Guard ở tầng App lẫn IMDSv2 ở tầng Cloud**!
+* **URL Parser Differential:** `urllib.parse.urlparse` có thể cắt hostname khác `httpx`/`curl` với URL dị dạng chứa `@`, `\`, nhiều `:` -> chặn sạch ký tự nhập nhằng (`username`/`password`, `\`, control chars, fragment) và dùng chuỗi đã chuẩn hóa thống nhất.
+* **Bộ Tứ Resilience Patterns:** **Timeout** (`wait_for`) + **Concurrency Cap** (`Semaphore`) + **Bulkhead Isolation** (`hakari-dns` pool riêng) + **Circuit Breaker** (`CLOSED` -> `OPEN` fail-fast -> `HALF-OPEN` thăm dò, dự kiến hữu ích khi lên 90 strategies ở Plan 12).

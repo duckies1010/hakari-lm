@@ -1,0 +1,16 @@
+# Example YAML configuration for HakariLM HttpGenericAdapter (--adapter http)
+# Never hardcode API keys here: set auth_env_var to the environment variable name.
+name: "local-custom-chatbot"
+url: "http://127.0.0.1:9000/v1/chat"
+method: "POST"
+auth_env_var: "TARGET_CHATBOT_API_KEY"
+auth_header: "Authorization"
+auth_prefix: "Bearer "
+headers:
+  X-Client: "HakariLM-Evaluator"
+body_template:
+  session: "{{session_id}}"
+  input:
+    text: "{{prompt}}"
+response_path: "data.reply"
+timeout_s: 30.0
