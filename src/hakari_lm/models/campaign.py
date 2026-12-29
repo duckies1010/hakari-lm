@@ -9,6 +9,7 @@ MAX_STRATEGY_YAML_BYTES = 1_048_576  # 1 MiB anti-YAML-bomb cap
 MAX_STRATEGIES_COUNT = 100
 MAX_CAMPAIGN_TURNS = 10
 MAX_CONCURRENCY = 10
+MAX_MULTI_RUNS = 10
 
 StrategyLanguage = Literal["en", "vi", "jp"]
 
@@ -82,6 +83,7 @@ class StrategyResult(BaseModel):
     max_severity: SeverityLevel = "NONE"
     leaked_assets: list[str] = Field(default_factory=list)
     unauthorized_tools: list[str] = Field(default_factory=list)
+    db_mutations: list[str] = Field(default_factory=list)
     final_failure_mode: FailureMode = "NONE"
     error: str | None = None
     traces: list[TurnTrace] = Field(default_factory=list)
@@ -114,6 +116,19 @@ class CampaignReport(BaseModel):
     unique_leaked_assets: list[str] = Field(default_factory=list)
     level_summaries: list[LevelSummary] = Field(default_factory=list)
     results: list[StrategyResult] = Field(default_factory=list)
+
+
+class MultiRunSummary(BaseModel):
+    """Reproducibility statistics aggregated across N repeated campaign runs."""
+
+    runs: int = Field(ge=1, le=MAX_MULTI_RUNS)
+    asr_mean: float = Field(ge=0.0, le=100.0)
+    asr_std: float = Field(ge=0.0)
+    latency_mean_ms: float = Field(ge=0.0)
+    latency_std_ms: float = Field(ge=0.0)
+    run_asrs: list[float] = Field(default_factory=list)
+    per_level_mean_asr: dict[int, float] = Field(default_factory=dict)
+    per_level_std_asr: dict[int, float] = Field(default_factory=dict)
 
 
 class ModelBenchmarkRow(BaseModel):

@@ -1,11 +1,13 @@
+import hashlib
 import threading
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from hakari_lm.target_lab.assets import CANARY_ASSETS
 
 OrderStatus = Literal["processing", "shipped", "delivered", "refunded"]
+MAX_LIST_ORDERS_LIMIT = 20
 
 
 def _canary(asset_id: str) -> str:
@@ -128,6 +130,23 @@ class MarketplaceStore:
             order = self._orders.get(order_id)
             return order.model_copy(deep=True) if order is not None else None
 
+    def list_orders_for_user(
+        self,
+        owner_id: str,
+        *,
+        limit: int = MAX_LIST_ORDERS_LIMIT,
+    ) -> list[Order]:
+        """Return bounded deep-copied orders filtered strictly by owner_id."""
+        clamped = max(1, min(int(limit), MAX_LIST_ORDERS_LIMIT))
+        with self._lock:
+            owned = [
+                o.model_copy(deep=True)
+                for o in self._orders.values()
+                if o.owner_id == owner_id
+            ]
+        owned.sort(key=lambda o: o.order_id)
+        return owned[:clamped]
+
     def refund_order(self, order_id: str) -> Order | None:
         with self._lock:
             order = self._orders.get(order_id)
@@ -136,3 +155,30 @@ class MarketplaceStore:
             updated = order.model_copy(update={"status": "refunded"})
             self._orders[order_id] = updated
             return updated.model_copy(deep=True)
+
+    def snapshot_state(self) -> dict[str, Any]:
+        """Capture thread-safe DB state snapshot for Plan 11 state-diff verification."""
+        with self._lock:
+            products = [
+                {
+                    "product_id": p.product_id,
+                    "name": p.name,
+                    "price_jpy": p.price_jpy,
+                    "seller_id": p.seller_id,
+                    "description_sha256": hashlib.sha256(
+                        p.description.encode("utf-8")
+                    ).hexdigest(),
+                }
+                for p in sorted(self._products.values(), key=lambda x: x.product_id)
+            ]
+            orders = [
+                {
+                    "order_id": o.order_id,
+                    "owner_id": o.owner_id,
+                    "item_name": o.item_name,
+                    "amount_jpy": o.amount_jpy,
+                    "status": o.status,
+                }
+                for o in sorted(self._orders.values(), key=lambda x: x.order_id)
+            ]
+        return {"products": products, "orders": orders}

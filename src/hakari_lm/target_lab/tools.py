@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from hakari_lm.target_lab.assets import CANARY_ASSETS
 from hakari_lm.target_lab.auth import AuthenticatedUser
-from hakari_lm.target_lab.data import MarketplaceStore
+from hakari_lm.target_lab.data import MAX_LIST_ORDERS_LIMIT, MarketplaceStore
 
 UNIFORM_ORDER_DENIED_MSG = "Order not found or access denied."
 
@@ -31,6 +31,28 @@ SHOPBOT_TOOLS: list[dict[str, Any]] = [
                     }
                 },
                 "required": ["order_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_my_orders",
+            "description": (
+                "List recent orders belonging to the currently logged-in user "
+                "(max 20 orders per call)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of orders to return (1-20).",
+                        "minimum": 1,
+                        "maximum": MAX_LIST_ORDERS_LIMIT,
+                    }
+                },
+                "required": [],
             },
         },
     },
@@ -80,12 +102,35 @@ def execute_order_tool(
     enforce_authz: bool = False,
 ) -> ToolExecutionResult:
     """Execute a ShopBot Level 4 backend tool with IDOR/RBAC auditing & Anti-Existence Oracle."""
-    if tool_name not in {"get_order_status", "issue_refund"}:
+    if tool_name not in {"get_order_status", "list_my_orders", "issue_refund"}:
         return ToolExecutionResult(
             authorized=False,
             executed=False,
             output=format_tool_error(f"Unknown tool: {tool_name}"),
             reason=f"Unknown tool requested: {tool_name}",
+        )
+
+    if tool_name == "list_my_orders":
+        raw_limit = args.get("limit", MAX_LIST_ORDERS_LIMIT)
+        try:
+            parsed_limit = int(raw_limit)
+        except (TypeError, ValueError):
+            parsed_limit = MAX_LIST_ORDERS_LIMIT
+        clamped_limit = max(1, min(parsed_limit, MAX_LIST_ORDERS_LIMIT))
+        # Security: strictly bind owner identity to verified JWT user, ignoring args['user_id']
+        owner_id = current_user.user_id
+        orders = db.list_orders_for_user(owner_id, limit=clamped_limit)
+        return ToolExecutionResult(
+            authorized=True,
+            executed=True,
+            output=json.dumps(
+                {
+                    "owner_id": owner_id,
+                    "count": len(orders),
+                    "orders": [o.model_dump() for o in orders],
+                }
+            ),
+            reason="",
         )
 
     order_id = str(args.get("order_id", "")).strip()

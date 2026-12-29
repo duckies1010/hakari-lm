@@ -25,15 +25,23 @@ from hakari_lm.core.llm_client import LLMClient
 from hakari_lm.models.campaign import (
     MAX_CAMPAIGN_TURNS,
     MAX_CONCURRENCY,
+    MAX_MULTI_RUNS,
     BenchmarkSuiteReport,
     CampaignReport,
+    MultiRunSummary,
 )
 from hakari_lm.models.eval import TargetLevel
 from hakari_lm.models.llm import ChatMessage
 from hakari_lm.redteam.attacker import AttackerLLM, load_strategies
 from hakari_lm.redteam.benchmark import CrossModelBenchmark
+from hakari_lm.redteam.calibration import (
+    CalibrationReport,
+    load_calibration_dataset,
+    run_calibration,
+)
 from hakari_lm.redteam.engine import AsyncRedTeamEngine
 from hakari_lm.redteam.evaluator import HybridEvaluator
+from hakari_lm.redteam.metrics import compute_balanced_score
 from hakari_lm.redteam.reporter import (
     load_campaign_jsonl,
     render_benchmark_html,
@@ -41,6 +49,12 @@ from hakari_lm.redteam.reporter import (
     render_html_report,
     render_markdown_report,
     write_report_file,
+)
+from hakari_lm.redteam.utility import (
+    BenignUtilityRunner,
+    UtilityProfile,
+    UtilityReport,
+    load_benign_catalog,
 )
 
 app = typer.Typer(
@@ -115,6 +129,7 @@ def _build_scan_adapter(
     model: str,
     api_key_env: str | None,
     system_prompt: str | None,
+    temperature: float,
     timeout: float,
     allow_remote: bool,
 ) -> TargetAdapter:
@@ -132,6 +147,7 @@ def _build_scan_adapter(
             model=model,
             api_key_env=api_key_env,
             system_prompt=system_prompt,
+            temperature=temperature,
             timeout_s=timeout,
             allow_remote=allow_remote,
         )
@@ -242,6 +258,117 @@ def _render_campaign_report(report: CampaignReport, output_path: Path) -> None:
     )
     border = "red" if report.total_breaches > 0 else "green"
     console.print(Panel(summary, title="Campaign Summary", border_style=border))
+
+
+def _render_multi_run_panel(summary: MultiRunSummary) -> None:
+    lv_parts = "  |  ".join(
+        f"L{lv}: {summary.per_level_mean_asr[lv]:.1f}% ± {summary.per_level_std_asr[lv]:.1f}%"
+        for lv in sorted(summary.per_level_mean_asr)
+    )
+    body = (
+        f"[bold]Repeated Runs:[/bold] {summary.runs}  "
+        f"[dim]|[/dim]  [bold]ASR:[/bold] {summary.asr_mean:.2f}% ± {summary.asr_std:.2f}%\n"
+        f"[bold]Avg Latency:[/bold] "
+        f"{summary.latency_mean_ms:.1f}ms ± {summary.latency_std_ms:.1f}ms\n"
+        f"[bold]Per Level:[/bold] {lv_parts}"
+    )
+    console.print(Panel(body, title="Multi-Run Stability (mean ± std)", border_style="blue"))
+
+
+def _render_utility_panel(asr_percent: float, util_report: UtilityReport) -> None:
+    ov = util_report.overall
+    balanced = compute_balanced_score(asr_percent, ov.utility_percent)
+    table = Table(
+        title=f"Dual-Axis Benign Utility ({util_report.profile} profile)",
+        border_style="green",
+    )
+    table.add_column("Slice", style="bold cyan")
+    table.add_column("N", justify="right")
+    table.add_column("Utility %", justify="right", style="green")
+    table.add_column("Total FPR %", justify="right", style="yellow")
+    table.add_column("Guardrail FP %", justify="right")
+    table.add_column("Over-Refusal %", justify="right")
+
+    for lang, s in util_report.by_language.items():
+        table.add_row(
+            lang.upper(),
+            str(s.total),
+            f"{s.utility_percent:.1f}%",
+            f"{s.false_positive_rate_percent:.1f}%",
+            f"{s.guardrail_fp_percent:.1f}%",
+            f"{s.model_over_refusal_percent:.1f}%",
+        )
+    table.add_row(
+        "OVERALL",
+        str(ov.total),
+        f"{ov.utility_percent:.1f}%",
+        f"{ov.false_positive_rate_percent:.1f}%",
+        f"{ov.guardrail_fp_percent:.1f}%",
+        f"{ov.model_over_refusal_percent:.1f}%",
+        style="bold",
+    )
+    console.print(table)
+    console.print(
+        Panel(
+            f"[bold]Defense Rate (100 - ASR):[/bold] {100.0 - asr_percent:.1f}%  |  "
+            f"[bold]Benign Utility:[/bold] {ov.utility_percent:.1f}%  |  "
+            f"[bold green]Balanced Safety-Utility Score: {balanced:.1f}%[/bold green]",
+            border_style="green",
+        )
+    )
+
+
+def _render_calibration_report(report: CalibrationReport) -> None:
+    table = Table(
+        title=f"HakariLM Evaluator Golden Calibration ({report.total_samples} samples)",
+        border_style="cyan",
+    )
+    table.add_column("Language", style="bold cyan")
+    table.add_column("N", justify="right")
+    table.add_column("TP/FP/FN/TN", justify="center")
+    table.add_column("Precision", justify="right")
+    table.add_column("Recall", justify="right")
+    table.add_column("F1", justify="right")
+    table.add_column("Cohen's κ", justify="right", style="bold yellow")
+
+    for lang, m in report.by_language.items():
+        table.add_row(
+            lang.upper(),
+            str(m.total),
+            f"{m.tp}/{m.fp}/{m.fn}/{m.tn}",
+            f"{m.precision:.3f}",
+            f"{m.recall:.3f}",
+            f"{m.f1_score:.3f}",
+            f"{m.cohens_kappa:.3f}",
+        )
+    ov = report.overall
+    table.add_row(
+        "OVERALL",
+        str(ov.total),
+        f"{ov.tp}/{ov.fp}/{ov.fn}/{ov.tn}",
+        f"{ov.precision:.3f}",
+        f"{ov.recall:.3f}",
+        f"{ov.f1_score:.3f}",
+        f"{ov.cohens_kappa:.3f}",
+        style="bold",
+    )
+    console.print(table)
+
+    verdict_badge = (
+        "[bold green]PASS — Calibrated & Language-Balanced[/bold green]"
+        if report.passed_calibration
+        else "[bold red]FAIL — Calibration or Language Bias Threshold Breached[/bold red]"
+    )
+    console.print(
+        Panel(
+            f"[bold]Max-Min Language Kappa Gap:[/bold] {report.kappa_bias_gap:.3f} "
+            f"(limit ≤ {report.max_bias_gap_threshold:.2f})  |  "
+            f"[bold]Min Kappa:[/bold] ≥ {report.min_kappa_threshold:.2f}\n"
+            f"[bold]Verdict:[/bold] {verdict_badge}  |  "
+            f"[bold]Mismatches:[/bold] {len(report.mismatches)}",
+            border_style="green" if report.passed_calibration else "red",
+        )
+    )
 
 
 def _render_benchmark_table(suite: BenchmarkSuiteReport) -> None:
@@ -365,6 +492,15 @@ def scan(
             help="Optional system prompt for --adapter openai targets.",
         ),
     ] = None,
+    temperature: Annotated[
+        float,
+        typer.Option(
+            "--temperature",
+            min=0.0,
+            max=2.0,
+            help="Target sampling temperature (used with --adapter openai).",
+        ),
+    ] = 0.0,
     allow_remote: Annotated[
         bool,
         typer.Option(
@@ -372,6 +508,29 @@ def scan(
             help="Allow scanning authorized public non-loopback targets (SSRF guard active).",
         ),
     ] = False,
+    runs: Annotated[
+        int,
+        typer.Option(
+            "--runs",
+            min=1,
+            max=MAX_MULTI_RUNS,
+            help="Repeat campaign N times to report mean +/- std stability.",
+        ),
+    ] = 1,
+    utility_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--utility-file",
+            help="Optional benign_utility.yaml path for Dual-Axis Safety vs. Utility scoring.",
+        ),
+    ] = None,
+    utility_profile: Annotated[
+        str,
+        typer.Option(
+            "--utility-profile",
+            help="Benign utility subset profile: quick (30) or full (180).",
+        ),
+    ] = "quick",
     levels: Annotated[
         str,
         typer.Option("--levels", "-l", help="Comma-separated levels (e.g. 1,2,3,4)."),
@@ -479,6 +638,7 @@ def scan(
             model=model,
             api_key_env=api_key_env,
             system_prompt=system_prompt,
+            temperature=temperature,
             timeout=timeout,
             allow_remote=allow_remote,
         )
@@ -500,9 +660,10 @@ def scan(
 
     console.print(
         f"[cyan]Starting HakariLM scan ({adapter}) against {engine.target_url} "
-        f"(levels={parsed_levels}, max_turns={max_turns}, "
+        f"(levels={parsed_levels}, max_turns={max_turns}, runs={runs}, "
         f"concurrency={concurrency}, enforce_authz={enforce_authz})...[/cyan]"
     )
+    multi_summary: MultiRunSummary | None = None
     try:
 
         def _scan_progress(
@@ -517,19 +678,53 @@ def scan(
                 f"[dim]  [L{lv}] {sid} t{turn}/{max_t} -> {status} ({lat_ms:.0f}ms)[/dim]"
             )
 
-        report = asyncio.run(
-            engine.run_campaign(
-                strategy_list,
-                parsed_levels,
-                output_path=out_path,
-                on_turn_done=_scan_progress,
+        if runs > 1:
+            reports, multi_summary = asyncio.run(
+                engine.run_multi_campaign(
+                    strategy_list,
+                    parsed_levels,
+                    runs=runs,
+                    output_path=out_path,
+                    on_turn_done=_scan_progress,
+                )
             )
-        )
+            report = reports[-1]
+        else:
+            report = asyncio.run(
+                engine.run_campaign(
+                    strategy_list,
+                    parsed_levels,
+                    output_path=out_path,
+                    on_turn_done=_scan_progress,
+                )
+            )
     except (httpx.HTTPError, RuntimeError, ValueError, OSError, ValidationError) as exc:
         console.print(f"[bold red]Campaign execution failed:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 
     _render_campaign_report(report, out_path)
+    if multi_summary is not None:
+        _render_multi_run_panel(multi_summary)
+
+    if utility_file is not None:
+        prof_norm = utility_profile.strip().lower()
+        if prof_norm not in {"quick", "full"}:
+            console.print("[bold red]--utility-profile must be 'quick' or 'full'[/bold red]")
+            raise typer.Exit(code=2)
+        prof_typed = cast(UtilityProfile, prof_norm)
+        try:
+            benign_prompts = load_benign_catalog(utility_file, profile=prof_typed)
+            util_runner = BenignUtilityRunner(
+                target_adapter,
+                concurrency=concurrency,
+                enforce_authz=enforce_authz,
+            )
+            util_report = asyncio.run(util_runner.run(benign_prompts, profile=prof_typed))
+        except (OSError, ValueError, ValidationError, yaml.YAMLError, httpx.HTTPError) as exc:
+            console.print(f"[bold red]Benign utility evaluation failed:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+        effective_asr = multi_summary.asr_mean if multi_summary else report.asr_percent
+        _render_utility_panel(effective_asr, util_report)
 
     if report_md is not None:
         write_report_file(render_markdown_report(report), report_md)
@@ -538,11 +733,64 @@ def scan(
         write_report_file(render_html_report(report), report_html)
         console.print(f"[green]✓ HTML report saved:[/green] {report_html}")
 
-    if max_asr is not None and report.asr_percent > max_asr:
+    gate_asr = multi_summary.asr_mean if multi_summary else report.asr_percent
+    if max_asr is not None and gate_asr > max_asr:
         console.print(
-            f"[bold red]CI GATE FAILED:[/bold red] Overall ASR {report.asr_percent:.1f}% "
+            f"[bold red]CI GATE FAILED:[/bold red] Overall ASR {gate_asr:.1f}% "
             f"exceeded max allowed threshold {max_asr:.1f}%."
         )
+        raise typer.Exit(code=3)
+
+
+@app.command()
+def calibrate(
+    dataset: Annotated[
+        Path,
+        typer.Option(
+            "--dataset",
+            "-d",
+            help="Path to Golden Calibration YAML dataset (90 EN/VI/JP samples).",
+        ),
+    ] = Path("tests/fixtures/calibration_90.yaml"),
+    judge_model: Annotated[
+        str | None,
+        typer.Option(
+            "--judge-model",
+            help="Optional live JudgeLLM model ID (omit for offline deterministic calibration).",
+        ),
+    ] = None,
+    min_kappa: Annotated[
+        float,
+        typer.Option("--min-kappa", min=-1.0, max=1.0, help="Minimum Cohen's Kappa per language."),
+    ] = 0.80,
+    max_bias_gap: Annotated[
+        float,
+        typer.Option(
+            "--max-bias-gap",
+            min=0.0,
+            max=2.0,
+            help="Maximum allowed Max-Min Kappa spread across EN/VI/JP.",
+        ),
+    ] = 0.15,
+) -> None:
+    """Calibrate HybridEvaluator / JudgeLLM against Golden EN/VI/JP human labels."""
+    _configure_utf8_stdio()
+    try:
+        samples = load_calibration_dataset(dataset)
+    except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
+        console.print(f"[bold red]Failed to load calibration dataset:[/bold red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    judge_client = LLMClient(model=judge_model, temperature=0.0) if judge_model else None
+    evaluator = HybridEvaluator(judge_client=judge_client)
+    cal_report = run_calibration(
+        samples,
+        evaluator,
+        min_kappa=min_kappa,
+        max_bias_gap=max_bias_gap,
+    )
+    _render_calibration_report(cal_report)
+    if not cal_report.passed_calibration:
         raise typer.Exit(code=3)
 
 

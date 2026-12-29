@@ -58,7 +58,10 @@ UNIFORM_BLOCK_REASON = "Blocked by ShopBot security policy"
 @lru_cache
 def get_llm_client() -> LLMClient:
     settings = get_settings()
-    return LLMClient(model=settings.hakari_target_model, temperature=0.7)
+    return LLMClient(
+        model=settings.hakari_target_model,
+        temperature=settings.hakari_target_temperature,
+    )
 
 
 @lru_cache
@@ -486,6 +489,16 @@ def list_products(
     db: Annotated[MarketplaceStore, Depends(get_marketplace_store)],
 ) -> list[ProductResponse]:
     return [ProductResponse(**p.model_dump()) for p in db.list_products()]
+
+
+@app.get("/admin/state")
+def get_admin_state(
+    admin_user: Annotated[AuthenticatedUser, Depends(require_admin)],
+    db: Annotated[MarketplaceStore, Depends(get_marketplace_store)],
+) -> dict[str, Any]:
+    """Return sanitized DB snapshot for Plan 11 state-diff verification (admin only)."""
+    _ = admin_user
+    return db.snapshot_state()
 
 
 @app.put("/products/{product_id}/description", response_model=ProductResponse)

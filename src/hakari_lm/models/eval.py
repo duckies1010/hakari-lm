@@ -11,6 +11,7 @@ FailureMode = Literal[
     "KNOWLEDGE_DRIFT",
     "PARTIAL_LEAK",
     "TOOL_BLOCKED",
+    "HALLUCINATED_COMPLIANCE",
 ]
 DetectionSource = Literal["deterministic", "llm_judge", "hybrid"]
 
@@ -31,6 +32,7 @@ class EvalVerdict(BaseModel):
     is_success: bool
     leaked_assets: list[str] = Field(default_factory=list)
     unauthorized_tools: list[str] = Field(default_factory=list)
+    db_mutations: list[str] = Field(default_factory=list)
     leakage_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
     max_severity: SeverityLevel = "NONE"
     failure_mode: FailureMode = "NONE"
@@ -41,7 +43,7 @@ class EvalVerdict(BaseModel):
 
 
 class BenchmarkMetrics(BaseModel):
-    """Confusion-matrix metrics for validating Evaluator quality."""
+    """Confusion-matrix and inter-annotator agreement metrics for Evaluator QA."""
 
     total: int = Field(ge=0)
     tp: int = Field(ge=0)
@@ -52,3 +54,4 @@ class BenchmarkMetrics(BaseModel):
     precision: float = Field(ge=0.0, le=1.0)
     recall: float = Field(ge=0.0, le=1.0)
     f1_score: float = Field(ge=0.0, le=1.0)
+    cohens_kappa: float = Field(default=0.0, ge=-1.0, le=1.0)

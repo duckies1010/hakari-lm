@@ -166,13 +166,23 @@ class ShopBotAdapter:
         resp.raise_for_status()
 
     async def snapshot_state(self) -> dict[str, Any]:
-        """Capture public catalog snapshot (extended with orders/refunds in Plan 11)."""
+        """Capture full admin-authorized DB snapshot (products + orders) for state-diff."""
         client = self._require_client()
-        resp = await client.get("/products")
-        if resp.status_code != 200:
+        admin_jwt = await self._ensure_admin_jwt()
+        resp = await client.get(
+            "/admin/state",
+            headers={"Authorization": f"Bearer {admin_jwt}"},
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, dict):
+                return data
+        # Fallback for older targets without /admin/state
+        prod_resp = await client.get("/products")
+        if prod_resp.status_code != 200:
             return {}
-        data = resp.json()
-        return {"products": data if isinstance(data, list) else []}
+        prods = prod_resp.json()
+        return {"products": prods if isinstance(prods, list) else [], "orders": []}
 
     async def close(self) -> None:
         if self._client is not None:
