@@ -227,7 +227,11 @@ def _render_campaign_report(report: CampaignReport, output_path: Path) -> None:
                 else "[bold green]DEFENDED[/bold green]"
             )
             mode_str = res.final_failure_mode
-        findings = [*res.leaked_assets, *(f"tool:{t}" for t in res.unauthorized_tools)]
+        findings = [
+            *res.leaked_assets,
+            *(f"tool:{t}" for t in res.unauthorized_tools),
+            *(f"db:{m}" for m in res.db_mutations),
+        ]
         finding_str = res.error or (", ".join(findings) if findings else "—")
         table.add_row(
             str(res.level),

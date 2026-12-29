@@ -1,8 +1,8 @@
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from hakari_lm.core.yaml_safe import safe_load_yaml_mapping
 from hakari_lm.models.campaign import StrategyLanguage
 from hakari_lm.models.eval import BenchmarkMetrics, TargetLevel
 from hakari_lm.redteam.evaluator import HybridEvaluator
@@ -75,21 +75,11 @@ class CalibrationReport(BaseModel):
 
 def load_calibration_dataset(path: Path) -> list[CalibrationSample]:
     """Load and validate Golden Calibration samples from YAML."""
-    if not path.is_file():
-        raise FileNotFoundError(f"Calibration dataset not found: {path}")
-    size_bytes = path.stat().st_size
-    if size_bytes > MAX_CALIBRATION_YAML_BYTES:
-        raise ValueError(f"Calibration file exceeds {MAX_CALIBRATION_YAML_BYTES} byte limit")
-
-    raw_text = path.read_text(encoding="utf-8")
-    for event in yaml.parse(raw_text, Loader=yaml.SafeLoader):
-        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
-            raise yaml.YAMLError(
-                "YAML aliases/anchors are disabled in calibration dataset (anti-YAML-bomb)"
-            )
-    loaded = yaml.safe_load(raw_text)
-    if not isinstance(loaded, dict):
-        raise ValueError("Calibration YAML root must be a mapping containing 'samples'")
+    loaded = safe_load_yaml_mapping(
+        path,
+        max_bytes=MAX_CALIBRATION_YAML_BYTES,
+        label="Calibration dataset",
+    )
 
     dataset = CalibrationDataset.model_validate(loaded)
     seen_ids: set[str] = set()

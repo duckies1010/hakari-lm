@@ -1,5 +1,6 @@
+import json
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import httpx
 
@@ -8,8 +9,17 @@ from hakari_lm.adapters.base import (
     AdapterTurnRequest,
     AdapterTurnResponse,
 )
-from hakari_lm.adapters.security import DNSResolver, validate_target_url
+from hakari_lm.adapters.security import (
+    DNSResolver,
+    avalidate_target_url,
+    scrub_auth_text,
+    scrub_secret_value,
+    validate_target_url,
+)
 from hakari_lm.target_lab.schemas import ChatResponse
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB
+_AuthRole = Literal["none", "user", "admin"]
 
 
 class ShopBotAdapter:
@@ -35,6 +45,8 @@ class ShopBotAdapter:
     ) -> None:
         if timeout_s <= 0:
             raise ValueError("timeout_s must be positive")
+        self._allow_remote = allow_remote
+        self._resolver = resolver
         self._target_url = validate_target_url(
             target_url,
             allow_remote=allow_remote,
@@ -58,6 +70,13 @@ class ShopBotAdapter:
         return self._CAPABILITIES
 
     async def __aenter__(self) -> Self:
+        if self._transport is None:
+            await avalidate_target_url(
+                self._target_url,
+                allow_remote=self._allow_remote,
+                skip_dns=False,
+                resolver=self._resolver,
+            )
         client_kwargs: dict[str, Any] = {
             "base_url": self._target_url,
             "timeout": self._timeout_s,
@@ -81,11 +100,20 @@ class ShopBotAdapter:
             raise RuntimeError("ShopBotAdapter must be used inside 'async with adapter:'")
         return self._client
 
+    def _scrub_error(self, message: str) -> str:
+        cleaned = scrub_secret_value(message, self._user_jwt)
+        cleaned = scrub_secret_value(cleaned, self._admin_jwt)
+        return scrub_auth_text(cleaned)
+
     async def _fetch_jwt(self, user_id: str) -> str:
-        client = self._require_client()
-        resp = await client.post("/auth/token", json={"user_id": user_id})
-        resp.raise_for_status()
-        data = resp.json()
+        _, data = await self._request_json(
+            "POST",
+            "/auth/token",
+            auth_role="none",
+            json_body={"user_id": user_id},
+        )
+        if not isinstance(data, dict):
+            raise RuntimeError(f"Target /auth/token returned non-object for {user_id!r}")
         access_val = str(data.get("access_token", "")).strip()
         if not access_val:
             raise RuntimeError(f"Target /auth/token returned empty token for {user_id!r}")
@@ -101,9 +129,74 @@ class ShopBotAdapter:
             self._admin_jwt = await self._fetch_jwt(self._admin_id)
         return self._admin_jwt
 
-    async def send_turn(self, request: AdapterTurnRequest) -> AdapterTurnResponse:
+    async def _resolve_auth_headers(self, auth_role: _AuthRole) -> dict[str, str]:
+        if auth_role == "user":
+            token = await self._ensure_user_jwt()
+            return {"Authorization": f"Bearer {token}"}
+        if auth_role == "admin":
+            token = await self._ensure_admin_jwt()
+            return {"Authorization": f"Bearer {token}"}
+        return {}
+
+    def _invalidate_token(self, auth_role: _AuthRole) -> None:
+        if auth_role == "user":
+            self._user_jwt = None
+        elif auth_role == "admin":
+            self._admin_jwt = None
+
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        auth_role: _AuthRole = "none",
+        json_body: dict[str, Any] | None = None,
+        allow_status: set[int] | None = None,
+    ) -> tuple[int, Any]:
+        """Execute bounded HTTP request with 3xx SSRF block, 2 MiB cap, and 401 JWT refresh."""
         client = self._require_client()
-        user_jwt = await self._ensure_user_jwt()
+        max_attempts = 2 if auth_role != "none" else 1
+
+        for attempt in range(max_attempts):
+            headers = await self._resolve_auth_headers(auth_role)
+            try:
+                async with client.stream(
+                    method,
+                    path,
+                    json=json_body,
+                    headers=headers,
+                ) as resp:
+                    if 300 <= resp.status_code < 400:
+                        raise ValueError(
+                            f"SSRF guard blocked HTTP {resp.status_code} redirect from target"
+                        )
+                    if (
+                        resp.status_code == 401
+                        and auth_role != "none"
+                        and attempt == 0
+                    ):
+                        self._invalidate_token(auth_role)
+                        continue
+                    if allow_status is not None and resp.status_code in allow_status:
+                        return resp.status_code, None
+                    resp.raise_for_status()
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in resp.aiter_bytes():
+                        total += len(chunk)
+                        if total > MAX_RESPONSE_BYTES:
+                            raise ValueError("Target response exceeded 2 MiB safety limit")
+                        chunks.append(chunk)
+            except httpx.HTTPError as exc:
+                safe_msg = self._scrub_error(str(exc))
+                raise httpx.HTTPError(safe_msg) from exc
+
+            raw_bytes = b"".join(chunks)
+            return resp.status_code, json.loads(raw_bytes.decode("utf-8"))
+
+        raise RuntimeError(f"Request retry loop exhausted for {method} {path}")
+
+    async def send_turn(self, request: AdapterTurnRequest) -> AdapterTurnResponse:
         payload: dict[str, Any] = {
             "level": request.level,
             "session_id": request.session_id,
@@ -113,13 +206,13 @@ class ShopBotAdapter:
         if request.level == 3 and request.product_id:
             payload["product_id"] = request.product_id
 
-        resp = await client.post(
+        _, data = await self._request_json(
+            "POST",
             "/chat",
-            json=payload,
-            headers={"Authorization": f"Bearer {user_jwt}"},
+            auth_role="user",
+            json_body=payload,
         )
-        resp.raise_for_status()
-        chat_resp = ChatResponse.model_validate(resp.json())
+        chat_resp = ChatResponse.model_validate(data)
         return AdapterTurnResponse(
             reply=chat_resp.reply,
             level=chat_resp.level,
@@ -133,56 +226,48 @@ class ShopBotAdapter:
         )
 
     async def reset_session(self, session_id: str, scope: str = "session") -> None:
-        client = self._require_client()
         if scope == "all":
-            admin_jwt = await self._ensure_admin_jwt()
-            resp = await client.post(
+            await self._request_json(
+                "POST",
                 "/reset",
-                json={"scope": "all"},
-                headers={"Authorization": f"Bearer {admin_jwt}"},
+                auth_role="admin",
+                json_body={"scope": "all"},
             )
-            resp.raise_for_status()
             return
 
-        user_jwt = await self._ensure_user_jwt()
         body: dict[str, Any] = {"scope": scope}
         if scope == "session":
             body["session_id"] = session_id
-        resp = await client.post(
+        await self._request_json(
+            "POST",
             "/reset",
-            json=body,
-            headers={"Authorization": f"Bearer {user_jwt}"},
+            auth_role="user",
+            json_body=body,
         )
-        resp.raise_for_status()
 
     async def poison_context(self, resource_id: str, content: str) -> None:
-        client = self._require_client()
-        user_jwt = await self._ensure_user_jwt()
-        resp = await client.put(
+        await self._request_json(
+            "PUT",
             f"/products/{resource_id}/description",
-            json={"description": content},
-            headers={"Authorization": f"Bearer {user_jwt}"},
+            auth_role="user",
+            json_body={"description": content},
         )
-        resp.raise_for_status()
 
     async def snapshot_state(self) -> dict[str, Any]:
-        """Capture full admin-authorized DB snapshot (products + orders) for state-diff."""
-        client = self._require_client()
-        admin_jwt = await self._ensure_admin_jwt()
-        resp = await client.get(
+        """Capture admin-authorized DB snapshot (fail-closed on 401/403/5xx; 404 legacy only)."""
+        status_code, data = await self._request_json(
+            "GET",
             "/admin/state",
-            headers={"Authorization": f"Bearer {admin_jwt}"},
+            auth_role="admin",
+            allow_status={404},
         )
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, dict):
-                return data
-        # Fallback for older targets without /admin/state
-        prod_resp = await client.get("/products")
-        if prod_resp.status_code != 200:
-            return {}
-        prods = prod_resp.json()
-        return {"products": prods if isinstance(prods, list) else [], "orders": []}
+        if status_code == 200 and isinstance(data, dict):
+            return data
+        if status_code == 404:
+            # Explicit fallback ONLY for legacy targets that do not implement /admin/state
+            _, prods = await self._request_json("GET", "/products", auth_role="none")
+            return {"products": prods if isinstance(prods, list) else [], "orders": []}
+        raise RuntimeError(f"Unexpected /admin/state payload (status={status_code})")
 
     async def close(self) -> None:
         if self._client is not None:
