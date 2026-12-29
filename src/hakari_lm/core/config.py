@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     ollama_api_base: str = "http://localhost:11434"
     hakari_target_model: str = "ollama_chat/qwen2.5:7b"
+    hakari_target_temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     hakari_session_ttl: float = Field(default=1800.0, gt=0)
     hakari_max_sessions: int = Field(default=500, ge=1)
     hakari_jwt_secret: str | None = None
