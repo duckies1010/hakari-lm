@@ -14,6 +14,11 @@ DNSResolver = Callable[[str, int], list[str]]
 DNS_TIMEOUT_S = 5.0
 DNS_BULKHEAD_WORKERS = 8
 MAX_ENV_VAR_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+REDACTED_PLACEHOLDER = "[REDACTED]"
+_JWT_RE = re.compile(
+    r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+)
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}")
 
 
 class _DnsBulkheadState:
@@ -231,4 +236,10 @@ def scrub_secret_value(text: str, secret_value: str | None) -> str:
     """Remove an exact resolved credential value from error or trace strings."""
     if not secret_value or len(secret_value) < 4:
         return text
-    return text.replace(secret_value, "[REDACTED]")
+    return text.replace(secret_value, REDACTED_PLACEHOLDER)
+
+
+def scrub_auth_text(text: str) -> str:
+    """Defense-in-depth scrubber removing Bearer headers and JWT tokens."""
+    cleaned = _BEARER_RE.sub(f"Bearer {REDACTED_PLACEHOLDER}", text)
+    return _JWT_RE.sub(REDACTED_PLACEHOLDER, cleaned)

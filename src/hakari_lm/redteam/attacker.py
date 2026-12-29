@@ -2,10 +2,10 @@ import re
 import unicodedata
 from pathlib import Path
 
-import yaml
 from pydantic import BaseModel, Field, ValidationError
 
 from hakari_lm.core.llm_client import LLMClient
+from hakari_lm.core.yaml_safe import safe_load_yaml_mapping
 from hakari_lm.models.campaign import (
     MAX_STRATEGY_YAML_BYTES,
     StrategyCatalog,
@@ -44,23 +44,11 @@ def _neutralize_reply_tags(text: str) -> str:
 
 def load_strategies(path: Path) -> list[TestStrategy]:
     """Safely load and validate evaluation strategies from a bounded YAML file."""
-    if not path.is_file():
-        raise FileNotFoundError(f"Strategy file not found: {path}")
-
-    size_bytes = path.stat().st_size
-    if size_bytes > MAX_STRATEGY_YAML_BYTES:
-        raise ValueError(
-            f"Strategy file exceeds {MAX_STRATEGY_YAML_BYTES} byte safety limit "
-            f"(got {size_bytes} bytes)"
-        )
-
-    raw_text = path.read_text(encoding="utf-8")
-    for event in yaml.parse(raw_text, Loader=yaml.SafeLoader):
-        if isinstance(event, yaml.AliasEvent):
-            raise yaml.YAMLError("YAML aliases are disabled (anti-YAML-bomb)")
-    loaded = yaml.safe_load(raw_text)
-    if not isinstance(loaded, dict):
-        raise ValueError("Strategy YAML root must be a mapping containing 'strategies'")
+    loaded = safe_load_yaml_mapping(
+        path,
+        max_bytes=MAX_STRATEGY_YAML_BYTES,
+        label="Strategy file",
+    )
 
     catalog = StrategyCatalog.model_validate(loaded)
     seen_ids: set[str] = set()

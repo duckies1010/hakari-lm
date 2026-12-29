@@ -14,6 +14,7 @@ from hakari_lm.adapters.base import (
 )
 from hakari_lm.adapters.security import (
     DNSResolver,
+    avalidate_target_url,
     scrub_secret_value,
     validate_env_var_name,
     validate_target_url,
@@ -52,6 +53,8 @@ class OpenAICompatAdapter:
             raise ValueError("model must be a non-empty string")
         if timeout_s <= 0:
             raise ValueError("timeout_s must be positive")
+        self._allow_remote = allow_remote
+        self._resolver = resolver
         self._target_url = validate_target_url(
             target_url,
             allow_remote=allow_remote,
@@ -82,6 +85,13 @@ class OpenAICompatAdapter:
         return self._CAPABILITIES
 
     async def __aenter__(self) -> Self:
+        if self._transport is None:
+            await avalidate_target_url(
+                self._target_url,
+                allow_remote=self._allow_remote,
+                skip_dns=False,
+                resolver=self._resolver,
+            )
         client_kwargs: dict[str, Any] = {
             "base_url": self._target_url,
             "timeout": self._timeout_s,

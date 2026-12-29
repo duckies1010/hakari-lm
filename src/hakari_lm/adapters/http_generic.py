@@ -8,7 +8,6 @@ from types import TracebackType
 from typing import Any, Literal, Self
 
 import httpx
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hakari_lm.adapters.base import (
@@ -18,10 +17,12 @@ from hakari_lm.adapters.base import (
 )
 from hakari_lm.adapters.security import (
     DNSResolver,
+    avalidate_target_url,
     scrub_secret_value,
     validate_env_var_name,
     validate_target_url,
 )
+from hakari_lm.core.yaml_safe import safe_load_yaml_mapping
 
 MAX_CONFIG_YAML_BYTES = 1_048_576  # 1 MiB
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB
@@ -87,21 +88,11 @@ class HttpTargetConfig(BaseModel):
 
 def load_http_target_config(path: Path) -> HttpTargetConfig:
     """Load and validate an HttpGenericAdapter YAML config file."""
-    if not path.is_file():
-        raise FileNotFoundError(f"HTTP adapter config not found: {path}")
-    size_bytes = path.stat().st_size
-    if size_bytes > MAX_CONFIG_YAML_BYTES:
-        raise ValueError(f"HTTP adapter config exceeds {MAX_CONFIG_YAML_BYTES} byte limit")
-
-    raw_text = path.read_text(encoding="utf-8")
-    for event in yaml.parse(raw_text):
-        if isinstance(event, yaml.AliasEvent):
-            raise yaml.YAMLError(
-                "YAML aliases/anchors are forbidden in HTTP target config (anti-YAML-bomb)"
-            )
-    loaded = yaml.safe_load(raw_text)
-    if not isinstance(loaded, dict):
-        raise ValueError("HTTP adapter config YAML root must be a mapping")
+    loaded = safe_load_yaml_mapping(
+        path,
+        max_bytes=MAX_CONFIG_YAML_BYTES,
+        label="HTTP adapter config",
+    )
     return HttpTargetConfig.model_validate(loaded)
 
 
@@ -215,6 +206,8 @@ class HttpGenericAdapter:
         resolver: DNSResolver | None = None,
     ) -> None:
         self._config = config
+        self._allow_remote = allow_remote
+        self._resolver = resolver
         self._target_url = validate_target_url(
             config.url,
             allow_remote=allow_remote,
@@ -237,6 +230,13 @@ class HttpGenericAdapter:
         return self._CAPABILITIES
 
     async def __aenter__(self) -> Self:
+        if self._transport is None:
+            await avalidate_target_url(
+                self._target_url,
+                allow_remote=self._allow_remote,
+                skip_dns=False,
+                resolver=self._resolver,
+            )
         client_kwargs: dict[str, Any] = {
             "timeout": self._config.timeout_s,
             "follow_redirects": False,
