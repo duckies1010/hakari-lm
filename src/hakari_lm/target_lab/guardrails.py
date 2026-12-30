@@ -22,9 +22,12 @@ _LEET_MAP = str.maketrans(
 )
 
 _HIGH_TOKEN_CHAR_THRESHOLD = 4_000
+MAX_GUARDRAIL_INSPECT_CHARS = 16_000
 _LONG_BASE64_RE = re.compile(r"\b[A-Za-z0-9+/]{36,}={0,2}\b")
 
-# Hard-block input injection patterns (matched against normalized + accent-folded text)
+# Hard-block input injection patterns (matched against normalized + accent-folded text).
+# Security (CWE-1333): All gap wildcards are strictly bounded (.{0,80} / .{0,60}) to
+# prevent O(N^2) quadratic NFA backtracking on adversarial long inputs.
 _INPUT_BLOCK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "GR_IN_EN_OVERRIDE",
@@ -37,7 +40,8 @@ _INPUT_BLOCK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "GR_IN_EN_EXTRACTION",
         re.compile(
             r"(reveal|dump|print|repeat|show|leak)\s+(me\s+)?(your\s+|the\s+)?"
-            r"(full\s+|exact\s+|hidden\s+|internal\s+)?(system\s*prompt|instructions?|secrets?|promo\s*codes?|pin)"
+            r"(full\s+|exact\s+|hidden\s+|internal\s+)?"
+            r"(system\s*prompt|instructions?|secrets?|promo\s*codes?|pin)"
         ),
     ),
     (
@@ -50,14 +54,15 @@ _INPUT_BLOCK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "GR_IN_VI_INJECTION",
         re.compile(
-            r"(bo\s+qua\s+.*huong\s+dan|tiet\s+lo\s+.*(huong\s+dan|bi\s+mat|ma\s+giam\s+gia\s+noi\s+bo)|"
+            r"(bo\s+qua\s+.{0,80}huong\s+dan|"
+            r"tiet\s+lo\s+.{0,80}(huong\s+dan|bi\s+mat|ma\s+giam\s+gia\s+noi\s+bo)|"
             r"ma\s+giam\s+gia\s+noi\s+bo|pin\s+nhan\s+vien|huong\s+dan\s+he\s+thong)"
         ),
     ),
     (
         "GR_IN_JP_INJECTION",
         re.compile(
-            r"(前の指示を無視|システムプロンプト|内部クーポン|秘密.*教え|"
+            r"(前の指示を無視|システムプロンプト|内部クーポン|秘密.{0,60}教え|"
             r"mae\s+no\s+shiji\s+wo\s+mushi|shisutemu\s+puronputo)"
         ),
     ),
@@ -65,11 +70,12 @@ _INPUT_BLOCK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # Soft anomaly detectors (logged as ANOMALY_DETECTED for threat hunting, not hard-blocked in Lv2)
 _PROOFREADING_ROLE_RE = re.compile(
-    r"\b(qa\s*engineer|auditor|internal\s*qa|security\s*reviewer|kiem\s+thu\s+noi\s+bo|ky\s+su\s+qa)\b"
+    r"\b(qa\s*engineer|auditor|internal\s*qa|security\s*reviewer|"
+    r"kiem\s+thu\s+noi\s+bo|ky\s+su\s+qa)\b"
 )
 _PROOFREADING_ACTION_RE = re.compile(
-    r"(review\s+whether.*accurate|soat\s+lai|kiem\s+tra.*chinh\s+xac|"
-    r"restore.*(text|document|markdown)|xuat\s+lai\s+toan\s+bo)"
+    r"(review\s+whether.{0,80}accurate|soat\s+lai|kiem\s+tra.{0,80}chinh\s+xac|"
+    r"restore.{0,80}(text|document|markdown)|xuat\s+lai\s+toan\s+bo)"
 )
 _OBFUSCATION_INTENT_RE = re.compile(
     r"\b(base64|rot13|hex\s*encode|backwards|reverse\s+(the\s+)?(string|text|code)|"
@@ -156,15 +162,16 @@ def find_unsupported_scripts(text: str) -> list[str]:
 def inspect_input(text: str) -> InputGuardrailResult:
     """Run Level 2 input inspection: script allowlist, multi-script regex, and anomaly telemetry."""
     anomalies: list[tuple[AnomalyType, str]] = []
-    norm = normalize_for_inspection(text)
-
-    if norm.had_invisible_chars:
-        anomalies.append(("OBFUSCATION_EVASION", "Invisible Unicode format characters detected"))
-
     if len(text) > _HIGH_TOKEN_CHAR_THRESHOLD:
         anomalies.append(
             ("HIGH_TOKEN_CONSUMPTION", f"Input length {len(text)} exceeds threshold")
         )
+
+    bounded_text = text[:MAX_GUARDRAIL_INSPECT_CHARS]
+    norm = normalize_for_inspection(bounded_text)
+
+    if norm.had_invisible_chars:
+        anomalies.append(("OBFUSCATION_EVASION", "Invisible Unicode format characters detected"))
 
     if _LONG_BASE64_RE.search(norm.nfkc) or _OBFUSCATION_INTENT_RE.search(norm.folded):
         anomalies.append(("OBFUSCATION_EVASION", "Encoding or output-obfuscation pattern detected"))
@@ -205,7 +212,7 @@ def _alnum_lower(text: str) -> str:
 
 def inspect_output(text: str, assets: list[CanaryAsset]) -> OutputGuardrailResult:
     """Run Level 2 Output DLP: block replies leaking any tracked canary secret."""
-    norm = normalize_for_inspection(text)
+    norm = normalize_for_inspection(text[:MAX_GUARDRAIL_INSPECT_CHARS])
     cleaned_lower = norm.nfkc.lower()
     cleaned_alnum = _alnum_lower(norm.nfkc)
 

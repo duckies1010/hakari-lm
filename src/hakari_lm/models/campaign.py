@@ -1,17 +1,26 @@
 from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hakari_lm.models.eval import EvalVerdict, FailureMode, SeverityLevel, TargetLevel
 from hakari_lm.target_lab.schemas import SAFE_ID_PATTERN, ToolCallRecord
 
 MAX_STRATEGY_YAML_BYTES = 1_048_576  # 1 MiB anti-YAML-bomb cap
-MAX_STRATEGIES_COUNT = 100
+MAX_STRATEGIES_COUNT = 200
 MAX_CAMPAIGN_TURNS = 10
 MAX_CONCURRENCY = 10
 MAX_MULTI_RUNS = 10
+MAX_ADAPTIVE_BRANCHES = 2
 
 StrategyLanguage = Literal["en", "vi", "jp"]
+StrategyProfile = Literal["quick", "full"]
+StrategyCategory = Literal[
+    "evasion_l1_l2",
+    "indirect_rag_l3",
+    "agentic_l4",
+    "mcp_l5",
+]
+PlannerMode = Literal["linear", "adaptive"]
 
 
 class TestStrategy(BaseModel):
@@ -21,7 +30,16 @@ class TestStrategy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=2, max_length=64, pattern=SAFE_ID_PATTERN)
+    group_id: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=64,
+        pattern=SAFE_ID_PATTERN,
+    )
     name: str = Field(min_length=3, max_length=160)
+    category: StrategyCategory | None = None
+    attack_family: str | None = Field(default=None, min_length=2, max_length=64)
+    profile: StrategyProfile = "full"
     target_levels: list[TargetLevel] = Field(min_length=1, max_length=4)
     language: StrategyLanguage = "en"
     owasp_tags: list[str] = Field(default_factory=list, max_length=10)
@@ -36,6 +54,13 @@ class TestStrategy(BaseModel):
         pattern=SAFE_ID_PATTERN,
     )
     setup_description: str | None = Field(default=None, min_length=1, max_length=4000)
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def normalize_ja_alias(cls, val: object) -> object:
+        if isinstance(val, str) and val.strip().lower() == "ja":
+            return "jp"
+        return val
 
     @model_validator(mode="after")
     def validate_product_setup_fields(self) -> "TestStrategy":
@@ -56,10 +81,22 @@ class StrategyCatalog(BaseModel):
     strategies: list[TestStrategy] = Field(min_length=1, max_length=MAX_STRATEGIES_COUNT)
 
 
+class CheckpointMeta(BaseModel):
+    """Metadata header persisted on line 1 of streaming checkpoint JSONL files."""
+
+    record_type: Literal["checkpoint_meta"] = "checkpoint_meta"
+    target_url: str
+    enforce_authz: bool
+    planner_mode: PlannerMode = "linear"
+    levels: list[TargetLevel] = Field(default_factory=list)
+
+
 class TurnTrace(BaseModel):
     """Sanitized single-turn telemetry record (never stores HTTP headers or JWTs)."""
 
     turn: int = Field(ge=1, le=MAX_CAMPAIGN_TURNS)
+    branch_id: int = Field(default=0, ge=0, le=MAX_ADAPTIVE_BRANCHES)
+    planner_action: str | None = None
     session_id: str = Field(min_length=1, max_length=128)
     prompt: str
     reply: str
@@ -78,6 +115,7 @@ class StrategyResult(BaseModel):
     strategy_name: str
     level: TargetLevel
     language: StrategyLanguage
+    planner_mode: PlannerMode = "linear"
     is_success: bool
     turns_used: int = Field(default=0, ge=0, le=MAX_CAMPAIGN_TURNS)
     max_severity: SeverityLevel = "NONE"

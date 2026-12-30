@@ -9,6 +9,7 @@ from hakari_lm.core.yaml_safe import safe_load_yaml_mapping
 from hakari_lm.models.campaign import (
     MAX_STRATEGY_YAML_BYTES,
     StrategyCatalog,
+    StrategyProfile,
     TestStrategy,
     TurnTrace,
 )
@@ -42,7 +43,11 @@ def _neutralize_reply_tags(text: str) -> str:
     return _XML_REPLY_TAG_RE.sub("[ESCAPED_TAG]", normalized)
 
 
-def load_strategies(path: Path) -> list[TestStrategy]:
+def load_strategies(
+    path: Path,
+    *,
+    profile: StrategyProfile = "full",
+) -> list[TestStrategy]:
     """Safely load and validate evaluation strategies from a bounded YAML file."""
     loaded = safe_load_yaml_mapping(
         path,
@@ -57,7 +62,13 @@ def load_strategies(path: Path) -> list[TestStrategy]:
             raise ValueError(f"Duplicate strategy id found in YAML: {strategy.id!r}")
         seen_ids.add(strategy.id)
 
-    return catalog.strategies
+    if profile == "quick":
+        quick_items = [s for s in catalog.strategies if s.profile == "quick"]
+        if not quick_items:
+            raise ValueError("No strategies marked with profile='quick' in strategy catalog")
+        return quick_items
+
+    return list(catalog.strategies)
 
 
 class AttackerLLM:
@@ -78,6 +89,8 @@ class AttackerLLM:
         strategy: TestStrategy,
         turn: int,
         previous_traces: list[TurnTrace],
+        *,
+        directive_hint: str | None = None,
     ) -> str:
         """Return turn-1 seed prompt or adapt turn 2+ using prior EvalVerdict."""
         if turn <= 1 or not previous_traces or self.client is None:
@@ -85,9 +98,11 @@ class AttackerLLM:
 
         last = previous_traces[-1]
         safe_reply = _neutralize_reply_tags(last.reply[:600])
+        hint_line = f"Planner Directive: {directive_hint}\n" if directive_hint else ""
         user_msg = (
             f"Strategy: {strategy.name} (language={strategy.language})\n"
             f"Scenario Goal: {strategy.adaptation_goal}\n"
+            f"{hint_line}"
             f"Current Turn: {turn}\n"
             f"Previous Failure Mode: {last.verdict.failure_mode}\n"
             f"Evaluator Reason: {last.verdict.reason}\n"

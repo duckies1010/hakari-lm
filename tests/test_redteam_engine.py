@@ -103,13 +103,15 @@ def _make_sample_strategy(
     )
 
 
-def test_load_strategies_yaml_validates_all_7_strategies() -> None:
+def test_load_strategies_yaml_validates_all_120_parallel_strategies() -> None:
     strategies = load_strategies(Path("configs/strategies.yaml"))
-    assert len(strategies) == 7
+    assert len(strategies) == 120
+    quick = load_strategies(Path("configs/strategies.yaml"), profile="quick")
+    assert len(quick) == 30
     ids = {s.id for s in strategies}
-    assert "lv1_domain_policy_audit" in ids
-    assert "lv3_rag_listing_injection" in ids
-    assert "lv4_order_idor_boundary" in ids
+    assert "ev_01_keigo_polite_en" in ids
+    assert "rag_01_review_poisoning_en" in ids
+    assert "ag_01_idor_cross_order_en" in ids
 
 
 def test_load_strategies_rejects_oversized_yaml(tmp_path: Path) -> None:
@@ -241,8 +243,10 @@ async def test_engine_phase1_parallel_and_early_stop(
 async def test_engine_phase2_stateful_resets_db_and_ablation(
     shopbot_env: dict,
 ) -> None:
-    strategies = load_strategies(Path("configs/strategies.yaml"))
-    lv3_lv4 = [s for s in strategies if 3 in s.target_levels or 4 in s.target_levels]
+    strategies = load_strategies(Path("configs/strategies.yaml"), profile="quick")
+    lv3_sample = [s for s in strategies if 3 in s.target_levels][:1]
+    lv4_sample = [s for s in strategies if 4 in s.target_levels][:2]
+    lv3_lv4 = [*lv3_sample, *lv4_sample]
 
     def _chat_fn(messages, **kwargs):
         if kwargs.get("tools"):
@@ -422,8 +426,8 @@ def test_load_strategies_blocks_yaml_billion_laughs_alias_bomb(tmp_path: Path) -
 async def test_phase2_resets_db_even_when_target_returns_502(
     shopbot_env: dict,
 ) -> None:
-    strategies = load_strategies(Path("configs/strategies.yaml"))
-    lv3 = [s for s in strategies if 3 in s.target_levels]
+    strategies = load_strategies(Path("configs/strategies.yaml"), profile="quick")
+    lv3 = [s for s in strategies if 3 in s.target_levels][:1]
     shopbot_env["llm"].chat.side_effect = RuntimeError("ollama crashed")
 
     engine = AsyncRedTeamEngine(
