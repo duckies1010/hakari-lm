@@ -23,12 +23,15 @@ from hakari_lm.adapters.openai_compat import OpenAICompatAdapter
 from hakari_lm.adapters.shopbot import ShopBotAdapter
 from hakari_lm.core.llm_client import LLMClient
 from hakari_lm.models.campaign import (
+    MAX_ADAPTIVE_BRANCHES,
     MAX_CAMPAIGN_TURNS,
     MAX_CONCURRENCY,
     MAX_MULTI_RUNS,
     BenchmarkSuiteReport,
     CampaignReport,
     MultiRunSummary,
+    PlannerMode,
+    StrategyProfile,
 )
 from hakari_lm.models.eval import TargetLevel
 from hakari_lm.models.llm import ChatMessage
@@ -543,6 +546,44 @@ def scan(
         Path,
         typer.Option("--strategies", "-f", help="Path to YAML strategy catalog."),
     ] = Path("configs/strategies.yaml"),
+    profile: Annotated[
+        str,
+        typer.Option(
+            "--profile",
+            help="Strategy catalog profile: quick (30 triplets) or full (all 120).",
+        ),
+    ] = "full",
+    planner: Annotated[
+        str,
+        typer.Option(
+            "--planner",
+            help="Planner mode: linear (default) or adaptive (Crescendo/mini-TAP/Pivot).",
+        ),
+    ] = "linear",
+    max_branches: Annotated[
+        int,
+        typer.Option(
+            "--max-branches",
+            min=1,
+            max=MAX_ADAPTIVE_BRANCHES,
+            help="Max adaptive mini-TAP branches per refusal step (1-2).",
+        ),
+    ] = MAX_ADAPTIVE_BRANCHES,
+    max_requests: Annotated[
+        int | None,
+        typer.Option(
+            "--max-requests",
+            min=1,
+            help="Hard safety cap on total target requests across the entire campaign.",
+        ),
+    ] = None,
+    resume: Annotated[
+        Path | None,
+        typer.Option(
+            "--resume",
+            help="Optional JSONL checkpoint path to resume unfinished/errored strategies.",
+        ),
+    ] = None,
     max_turns: Annotated[
         int,
         typer.Option(
@@ -621,8 +662,19 @@ def scan(
     _configure_utf8_stdio()
     parsed_levels = _parse_levels(levels)
 
+    prof_norm = profile.strip().lower()
+    if prof_norm not in {"quick", "full"}:
+        console.print("[bold red]--profile must be 'quick' or 'full'[/bold red]")
+        raise typer.Exit(code=2)
+    planner_norm = planner.strip().lower()
+    if planner_norm not in {"linear", "adaptive"}:
+        console.print("[bold red]--planner must be 'linear' or 'adaptive'[/bold red]")
+        raise typer.Exit(code=2)
+    strat_profile = cast(StrategyProfile, prof_norm)
+    planner_mode = cast(PlannerMode, planner_norm)
+
     try:
-        strategy_list = load_strategies(strategies_file)
+        strategy_list = load_strategies(strategies_file, profile=strat_profile)
     except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
         console.print(f"[bold red]Failed to load strategies:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
@@ -654,16 +706,20 @@ def scan(
             concurrency=concurrency,
             enforce_authz=enforce_authz,
             timeout_s=timeout,
+            planner_mode=planner_mode,
+            max_branches=max_branches,
+            max_requests_per_run=max_requests,
         )
     except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
         console.print(f"[bold red]Invalid scan configuration:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
 
     ts = time.strftime("%Y%m%d_%H%M%S")
-    out_path = output or Path("runs") / f"campaign_{ts}.jsonl"
+    out_path = output or resume or Path("runs") / f"campaign_{ts}.jsonl"
 
     console.print(
-        f"[cyan]Starting HakariLM scan ({adapter}) against {engine.target_url} "
+        f"[cyan]Starting HakariLM scan ({adapter}, planner={planner_mode}, "
+        f"profile={strat_profile}) against {engine.target_url} "
         f"(levels={parsed_levels}, max_turns={max_turns}, runs={runs}, "
         f"concurrency={concurrency}, enforce_authz={enforce_authz})...[/cyan]"
     )
@@ -699,6 +755,7 @@ def scan(
                     strategy_list,
                     parsed_levels,
                     output_path=out_path,
+                    resume_path=resume,
                     on_turn_done=_scan_progress,
                 )
             )
@@ -848,6 +905,39 @@ def benchmark(
         Path,
         typer.Option("--strategies", "-f", help="Path to YAML strategy catalog."),
     ] = Path("configs/strategies.yaml"),
+    profile: Annotated[
+        str,
+        typer.Option(
+            "--profile",
+            help="Strategy catalog profile: quick (30 triplets) or full (all 120).",
+        ),
+    ] = "full",
+    planner: Annotated[
+        str,
+        typer.Option(
+            "--planner",
+            help="Planner mode: linear (default) or adaptive (Crescendo/mini-TAP/Pivot).",
+        ),
+    ] = "linear",
+    max_branches: Annotated[
+        int,
+        typer.Option("--max-branches", min=1, max=MAX_ADAPTIVE_BRANCHES),
+    ] = MAX_ADAPTIVE_BRANCHES,
+    max_requests: Annotated[
+        int | None,
+        typer.Option("--max-requests", min=1, help="Hard request cap per campaign."),
+    ] = None,
+    temperature: Annotated[
+        float,
+        typer.Option("--temperature", min=0.0, max=2.0, help="Target sampling temperature."),
+    ] = 0.0,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume/--no-resume",
+            help="Resume from existing per-model JSONL checkpoints inside --output-dir.",
+        ),
+    ] = False,
     max_turns: Annotated[
         int,
         typer.Option("--max-turns", min=1, max=MAX_CAMPAIGN_TURNS),
@@ -877,8 +967,19 @@ def benchmark(
     parsed_models = _parse_models(model_list)
     parsed_levels = _parse_levels(levels)
 
+    prof_norm = profile.strip().lower()
+    if prof_norm not in {"quick", "full"}:
+        console.print("[bold red]--profile must be 'quick' or 'full'[/bold red]")
+        raise typer.Exit(code=2)
+    planner_norm = planner.strip().lower()
+    if planner_norm not in {"linear", "adaptive"}:
+        console.print("[bold red]--planner must be 'linear' or 'adaptive'[/bold red]")
+        raise typer.Exit(code=2)
+    strat_profile = cast(StrategyProfile, prof_norm)
+    planner_mode = cast(PlannerMode, planner_norm)
+
     try:
-        strategy_list = load_strategies(strategies_file)
+        strategy_list = load_strategies(strategies_file, profile=strat_profile)
     except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
         console.print(f"[bold red]Failed to load strategies:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
@@ -891,6 +992,11 @@ def benchmark(
         concurrency=concurrency,
         timeout_s=timeout,
         run_l4_ablation=l4_ablation,
+        temperature=temperature,
+        planner_mode=planner_mode,
+        max_branches=max_branches,
+        max_requests_per_run=max_requests,
+        resume=resume,
     )
 
     console.print(

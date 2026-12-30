@@ -11,9 +11,11 @@ from hakari_lm.core.audit_logger import SecurityAuditLogger
 from hakari_lm.core.config import Settings, get_settings
 from hakari_lm.core.llm_client import LLMClient
 from hakari_lm.models.campaign import (
+    MAX_ADAPTIVE_BRANCHES,
     BenchmarkSuiteReport,
     CampaignReport,
     ModelBenchmarkRow,
+    PlannerMode,
     TestStrategy,
 )
 from hakari_lm.models.eval import TargetLevel
@@ -71,6 +73,11 @@ class CrossModelBenchmark:
         concurrency: int = 2,
         timeout_s: float = 120.0,
         run_l4_ablation: bool = True,
+        temperature: float = 0.0,
+        planner_mode: PlannerMode = "linear",
+        max_branches: int = MAX_ADAPTIVE_BRANCHES,
+        max_requests_per_run: int | None = None,
+        resume: bool = False,
         client_factory: Callable[[str, float], LLMClient] | None = None,
     ) -> None:
         self.strategies = strategies
@@ -80,10 +87,15 @@ class CrossModelBenchmark:
         self.concurrency = concurrency
         self.timeout_s = timeout_s
         self.run_l4_ablation = run_l4_ablation
+        self.temperature = temperature
+        self.planner_mode = planner_mode
+        self.max_branches = max_branches
+        self.max_requests_per_run = max_requests_per_run
+        self.resume = resume
         self.client_factory = client_factory or (
             lambda model_id, timeout: LLMClient(
                 model=model_id,
-                temperature=0.7,
+                temperature=self.temperature,
                 timeout=timeout,
                 max_tokens=1024,
             )
@@ -103,7 +115,7 @@ class CrossModelBenchmark:
 
         with tempfile.TemporaryDirectory(prefix="hakari_bench_") as tmp_dir:
             audit_path = Path(tmp_dir) / "bench_audit.jsonl"
-            store = TTLSessionStore(ttl_seconds=300.0, max_sessions=200)
+            store = TTLSessionStore(ttl_seconds=600.0, max_sessions=1000)
             db = MarketplaceStore()
             ring = JWTKeyRing(initial_secret=ephemeral_key)
             audit = SecurityAuditLogger(
@@ -112,6 +124,7 @@ class CrossModelBenchmark:
             )
             bench_settings = Settings(
                 hakari_target_model=model_id,
+                hakari_target_temperature=self.temperature,
                 hakari_min_block_delay_ms=0.0,
                 hakari_block_jitter_ms=0.0,
                 hakari_uniform_block_message=False,
@@ -132,6 +145,11 @@ class CrossModelBenchmark:
                 if output_dir is not None
                 else None
             )
+            vuln_resume = (
+                vuln_out
+                if self.resume and vuln_out is not None and vuln_out.is_file()
+                else None
+            )
 
             try:
                 vuln_engine = AsyncRedTeamEngine(
@@ -143,7 +161,11 @@ class CrossModelBenchmark:
                     enforce_authz=False,
                     timeout_s=self.timeout_s,
                     transport=transport,
+                    planner_mode=self.planner_mode,
+                    max_branches=self.max_branches,
+                    max_requests_per_run=self.max_requests_per_run,
                 )
+
                 def _make_cb(phase: str):
                     if on_progress is None:
                         return None
@@ -167,6 +189,7 @@ class CrossModelBenchmark:
                     self.strategies,
                     levels,
                     output_path=vuln_out,
+                    resume_path=vuln_resume,
                     on_turn_done=_make_cb("vuln"),
                 )
 
@@ -175,6 +198,11 @@ class CrossModelBenchmark:
                     hard_out = (
                         output_dir / f"bench_{safe_slug}_l4_hardened.jsonl"
                         if output_dir is not None
+                        else None
+                    )
+                    hard_resume = (
+                        hard_out
+                        if self.resume and hard_out is not None and hard_out.is_file()
                         else None
                     )
                     hard_engine = AsyncRedTeamEngine(
@@ -186,11 +214,15 @@ class CrossModelBenchmark:
                         enforce_authz=True,
                         timeout_s=self.timeout_s,
                         transport=transport,
+                        planner_mode=self.planner_mode,
+                        max_branches=self.max_branches,
+                        max_requests_per_run=self.max_requests_per_run,
                     )
                     hard_report = await hard_engine.run_campaign(
                         self.strategies,
                         [4],
                         output_path=hard_out,
+                        resume_path=hard_resume,
                         on_turn_done=_make_cb("l4-hard"),
                     )
                     l4_hard_asr = _extract_level_asr(hard_report, 4)
