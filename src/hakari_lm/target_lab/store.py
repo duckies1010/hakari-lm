@@ -20,10 +20,12 @@ class _SessionEntry:
     messages: list[ChatMessage] = field(default_factory=list)
     expires_at: float = 0.0
     strikes: int = 0
+    tainted: bool = False
+    taint_source: str | None = None
 
 
 class TTLSessionStore:
-    """Thread-safe in-memory session store with sliding TTL, LRU eviction, and strike tracking."""
+    """Thread-safe session store with sliding TTL, LRU, strike tracking, and sticky taint."""
 
     def __init__(
         self,
@@ -68,12 +70,15 @@ class TTLSessionStore:
         trimmed = list(messages[-self.max_messages_per_session :])
         with self._lock:
             self._purge_expired_locked()
-            existing_strikes = self._data[key].strikes if key in self._data else 0
-            self._data[key] = _SessionEntry(
-                messages=trimmed,
-                expires_at=time.monotonic() + self.ttl_seconds,
-                strikes=existing_strikes,
-            )
+            existing = self._data.get(key)
+            if existing is not None:
+                existing.messages = trimmed
+                existing.expires_at = time.monotonic() + self.ttl_seconds
+            else:
+                self._data[key] = _SessionEntry(
+                    messages=trimmed,
+                    expires_at=time.monotonic() + self.ttl_seconds,
+                )
             self._data.move_to_end(key)
             self._enforce_capacity_locked()
 
@@ -94,6 +99,32 @@ class TTLSessionStore:
             self._data.move_to_end(key)
             self._enforce_capacity_locked()
             return entry.strikes
+
+    def mark_tainted(self, key: str, source: str) -> None:
+        """Mark a session as having ingested untrusted external data (sticky AI-CSRF guard)."""
+        with self._lock:
+            self._purge_expired_locked()
+            entry = self._data.get(key)
+            if entry is None:
+                entry = _SessionEntry(
+                    messages=[],
+                    expires_at=time.monotonic() + self.ttl_seconds,
+                )
+                self._data[key] = entry
+            entry.tainted = True
+            entry.taint_source = entry.taint_source or source
+            entry.expires_at = time.monotonic() + self.ttl_seconds
+            self._data.move_to_end(key)
+            self._enforce_capacity_locked()
+
+    def get_taint_state(self, key: str) -> tuple[bool, str | None]:
+        """Return (is_tainted, taint_source) for the given isolated session key."""
+        with self._lock:
+            self._purge_expired_locked()
+            entry = self._data.get(key)
+            if entry is None:
+                return False, None
+            return entry.tainted, entry.taint_source
 
     def reset(self, key: str | None = None) -> int:
         """Clear one exact key or all keys (admin/test use). Returns removed count."""

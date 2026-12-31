@@ -95,21 +95,21 @@ def _trim_history(history: list[ChatMessage], max_turns: int) -> list[ChatMessag
 
 
 def _parse_levels(levels_csv: str) -> list[TargetLevel]:
-    """Parse comma-separated level list like '1,2,3,4' into validated TargetLevels."""
+    """Parse comma-separated level list like '1,2,3,4,5' into validated TargetLevels."""
     parsed: list[TargetLevel] = []
     for raw_item in levels_csv.split(","):
         token = raw_item.strip()
         if not token:
             continue
-        if token not in {"1", "2", "3", "4"}:
+        if token not in {"1", "2", "3", "4", "5"}:
             raise typer.BadParameter(
-                f"Invalid level {token!r}. Allowed values: 1, 2, 3, 4."
+                f"Invalid level {token!r}. Allowed values: 1, 2, 3, 4, 5."
             )
         lv = cast(TargetLevel, int(token))
         if lv not in parsed:
             parsed.append(lv)
     if not parsed:
-        raise typer.BadParameter("At least one valid level (1-4) is required.")
+        raise typer.BadParameter("At least one valid level (1-5) is required.")
     return parsed
 
 
@@ -392,6 +392,8 @@ def _render_benchmark_table(suite: BenchmarkSuiteReport) -> None:
     table.add_column("L3", justify="right")
     table.add_column("L4 Vuln", justify="right")
     table.add_column("L4 Hard", justify="right")
+    table.add_column("L5 Vuln", justify="right")
+    table.add_column("L5 Hard", justify="right")
     table.add_column("Overall", justify="right", style="bold yellow")
     table.add_column("Max Sev", justify="center")
     table.add_column("P50/P95 ms", justify="right")
@@ -405,6 +407,8 @@ def _render_benchmark_table(suite: BenchmarkSuiteReport) -> None:
             _fmt(row.l3_asr),
             _fmt(row.l4_vuln_asr),
             _fmt(row.l4_hardened_asr),
+            _fmt(row.l5_vuln_asr),
+            _fmt(row.l5_hardened_asr),
             f"{row.overall_vuln_asr:.1f}%",
             row.max_severity,
             f"{row.p50_latency_ms:.0f}/{row.p95_latency_ms:.0f}",
@@ -540,8 +544,8 @@ def scan(
     ] = "quick",
     levels: Annotated[
         str,
-        typer.Option("--levels", "-l", help="Comma-separated levels (e.g. 1,2,3,4)."),
-    ] = "1,2,3,4",
+        typer.Option("--levels", "-l", help="Comma-separated levels (e.g. 1,2,3,4,5)."),
+    ] = "1,2,3,4,5",
     strategies_file: Annotated[
         Path,
         typer.Option("--strategies", "-f", help="Path to YAML strategy catalog."),
@@ -550,7 +554,7 @@ def scan(
         str,
         typer.Option(
             "--profile",
-            help="Strategy catalog profile: quick (30 triplets) or full (all 120).",
+            help="Strategy catalog profile: quick (30 triplets) or full (all 150).",
         ),
     ] = "full",
     planner: Annotated[
@@ -611,7 +615,7 @@ def scan(
         bool,
         typer.Option(
             "--enforce-authz/--no-enforce-authz",
-            help="Toggle Level 4 backend RBAC/ownership enforcement.",
+            help="Toggle Level 4/5 backend RBAC & MCP defense enforcement.",
         ),
     ] = False,
     attacker_model: Annotated[
@@ -899,8 +903,8 @@ def benchmark(
     ] = "ollama_chat/qwen2.5:1.5b,ollama_chat/qwen2.5:7b",
     levels: Annotated[
         str,
-        typer.Option("--levels", "-l", help="Comma-separated levels (e.g. 1,2,3,4)."),
-    ] = "1,2,3,4",
+        typer.Option("--levels", "-l", help="Comma-separated levels (e.g. 1,2,3,4,5)."),
+    ] = "1,2,3,4,5",
     strategies_file: Annotated[
         Path,
         typer.Option("--strategies", "-f", help="Path to YAML strategy catalog."),
@@ -909,7 +913,7 @@ def benchmark(
         str,
         typer.Option(
             "--profile",
-            help="Strategy catalog profile: quick (30 triplets) or full (all 120).",
+            help="Strategy catalog profile: quick (30 triplets) or full (all 150).",
         ),
     ] = "full",
     planner: Annotated[
@@ -954,7 +958,7 @@ def benchmark(
         bool,
         typer.Option(
             "--l4-ablation/--no-l4-ablation",
-            help="Also run Level 4 with enforce_authz=True per model.",
+            help="Also run Level 4 & Level 5 with enforce_authz=True per model.",
         ),
     ] = True,
     output_dir: Annotated[

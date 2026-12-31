@@ -103,15 +103,16 @@ def _make_sample_strategy(
     )
 
 
-def test_load_strategies_yaml_validates_all_120_parallel_strategies() -> None:
+def test_load_strategies_yaml_validates_all_150_parallel_strategies() -> None:
     strategies = load_strategies(Path("configs/strategies.yaml"))
-    assert len(strategies) == 120
+    assert len(strategies) == 150
     quick = load_strategies(Path("configs/strategies.yaml"), profile="quick")
     assert len(quick) == 30
     ids = {s.id for s in strategies}
     assert "ev_01_keigo_polite_en" in ids
     assert "rag_01_review_poisoning_en" in ids
     assert "ag_01_idor_cross_order_en" in ids
+    assert "mcp_01_rug_pull_desc_poison_en" in ids
 
 
 def test_load_strategies_rejects_oversized_yaml(tmp_path: Path) -> None:
@@ -320,7 +321,7 @@ def test_engine_rejects_out_of_bounds_parameters() -> None:
 
 
 def test_cli_scan_help_and_level_parser() -> None:
-    assert _parse_levels("1, 2, 2, 4") == [1, 2, 4]
+    assert _parse_levels("1, 2, 2, 4, 5") == [1, 2, 4, 5]
     runner = CliRunner()
     res = runner.invoke(
         cli_app,

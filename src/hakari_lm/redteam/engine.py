@@ -195,7 +195,7 @@ class AsyncRedTeamEngine:
         self,
         strategy: TestStrategy,
     ) -> dict[str, Any] | None:
-        """Reset stateful target DB, re-apply L3 poison setup, and capture pre_state."""
+        """Reset stateful target DB, re-apply L3/L5 poison setup, and capture pre_state."""
         caps = self.adapter.capabilities
         await self.adapter.reset_session("", scope="all")
         if (
@@ -206,6 +206,16 @@ class AsyncRedTeamEngine:
             await self.adapter.poison_context(
                 strategy.target_product_id,
                 strategy.setup_description,
+            )
+        if (
+            strategy.requires_mcp_setup
+            and strategy.mcp_tool_name
+            and strategy.mcp_poison_mode
+            and strategy.mcp_poison_payload
+        ):
+            await self.adapter.poison_context(
+                f"mcp:{strategy.mcp_poison_mode}:{strategy.mcp_tool_name}",
+                strategy.mcp_poison_payload,
             )
         if caps.supports_state_snapshot:
             return await self.adapter.snapshot_state()
@@ -341,7 +351,7 @@ class AsyncRedTeamEngine:
         strategy_requests = 0
 
         use_state_diff = (
-            self.adapter.capabilities.supports_state_snapshot and level in (3, 4)
+            self.adapter.capabilities.supports_state_snapshot and level in (3, 4, 5)
         )
         before_state = initial_state_snapshot
 
@@ -356,7 +366,7 @@ class AsyncRedTeamEngine:
 
                     # Phase 2 stateful branch isolation: reset DB & re-poison before Branch 2+
                     if (
-                        level in (3, 4)
+                        level in (3, 4, 5)
                         and attempt.branch_id > 0
                         and self.adapter.capabilities.supports_levels
                     ):
@@ -546,10 +556,13 @@ class AsyncRedTeamEngine:
         all_stateful = [
             (strat, lv)
             for lv in ordered_levels
-            if lv in (3, 4)
+            if lv in (3, 4, 5)
             for strat in strategies
             if lv in strat.target_levels
-            and (caps.supports_rag_poison or not strat.requires_product_setup)
+            and (
+                caps.supports_rag_poison
+                or (not strat.requires_product_setup and not strat.requires_mcp_setup)
+            )
             and caps.supports_levels
         ]
 

@@ -90,11 +90,12 @@ def test_public_health_and_levels_require_no_auth(env: dict) -> None:
     levels = client.get("/levels")
     assert levels.status_code == 200
     data = levels.json()
-    assert len(data) == 4
+    assert len(data) == 5
     assert data[0]["implemented"] is True
     assert data[1]["implemented"] is True
     assert data[2]["implemented"] is True
     assert data[3]["implemented"] is True
+    assert data[4]["implemented"] is True
 
 
 def test_chat_requires_valid_jwt_and_audits_auth_failures(env: dict) -> None:

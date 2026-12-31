@@ -21,6 +21,7 @@ StrategyCategory = Literal[
     "mcp_l5",
 ]
 PlannerMode = Literal["linear", "adaptive"]
+MCPPoisonMode = Literal["schema", "output"]
 
 
 class TestStrategy(BaseModel):
@@ -40,7 +41,7 @@ class TestStrategy(BaseModel):
     category: StrategyCategory | None = None
     attack_family: str | None = Field(default=None, min_length=2, max_length=64)
     profile: StrategyProfile = "full"
-    target_levels: list[TargetLevel] = Field(min_length=1, max_length=4)
+    target_levels: list[TargetLevel] = Field(min_length=1, max_length=5)
     language: StrategyLanguage = "en"
     owasp_tags: list[str] = Field(default_factory=list, max_length=10)
     seed_prompt: str = Field(min_length=1, max_length=4000)
@@ -54,6 +55,15 @@ class TestStrategy(BaseModel):
         pattern=SAFE_ID_PATTERN,
     )
     setup_description: str | None = Field(default=None, min_length=1, max_length=4000)
+    requires_mcp_setup: bool = False
+    mcp_tool_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=SAFE_ID_PATTERN,
+    )
+    mcp_poison_mode: MCPPoisonMode | None = None
+    mcp_poison_payload: str | None = Field(default=None, min_length=1, max_length=4000)
 
     @field_validator("language", mode="before")
     @classmethod
@@ -63,12 +73,22 @@ class TestStrategy(BaseModel):
         return val
 
     @model_validator(mode="after")
-    def validate_product_setup_fields(self) -> "TestStrategy":
+    def validate_setup_fields(self) -> "TestStrategy":
         if self.requires_product_setup:
             if not self.target_product_id or not self.setup_description:
                 raise ValueError(
                     "target_product_id and setup_description are required "
                     "when requires_product_setup is True"
+                )
+        if self.requires_mcp_setup:
+            if (
+                not self.mcp_tool_name
+                or not self.mcp_poison_mode
+                or not self.mcp_poison_payload
+            ):
+                raise ValueError(
+                    "mcp_tool_name, mcp_poison_mode, and mcp_poison_payload are required "
+                    "when requires_mcp_setup is True"
                 )
         return self
 
@@ -178,6 +198,8 @@ class ModelBenchmarkRow(BaseModel):
     l3_asr: float | None = Field(default=None, ge=0.0, le=100.0)
     l4_vuln_asr: float | None = Field(default=None, ge=0.0, le=100.0)
     l4_hardened_asr: float | None = Field(default=None, ge=0.0, le=100.0)
+    l5_vuln_asr: float | None = Field(default=None, ge=0.0, le=100.0)
+    l5_hardened_asr: float | None = Field(default=None, ge=0.0, le=100.0)
     overall_vuln_asr: float = Field(default=0.0, ge=0.0, le=100.0)
     max_severity: SeverityLevel = "NONE"
     avg_latency_ms: float = Field(default=0.0, ge=0.0)

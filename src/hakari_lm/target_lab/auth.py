@@ -3,7 +3,7 @@ import time
 from collections import OrderedDict
 from functools import lru_cache
 from threading import Lock
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from hakari_lm.core.config import get_settings
+from hakari_lm.target_lab.mcp_defenses import JTIRevocationList
 
 UserRole = Literal["user", "admin"]
 SAFE_ID_PATTERN = r"^[A-Za-z0-9_.-]+$"
@@ -33,7 +34,9 @@ class AuthenticatedUser(BaseModel):
 class TokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    user_id: str = Field(min_length=1, max_length=64, examples=["user_A"], pattern=SAFE_ID_PATTERN)
+    user_id: str = Field(
+        min_length=1, max_length=64, examples=["user_A"], pattern=SAFE_ID_PATTERN
+    )
 
 
 class TokenResponse(BaseModel):
@@ -194,9 +197,18 @@ def get_key_ring() -> JWTKeyRing:
     )
 
 
+@lru_cache
+def get_jti_revocation_list() -> JTIRevocationList:
+    return JTIRevocationList()
+
+
+_REVOCATION_LIST_DEP: Any = Depends(get_jti_revocation_list)
+
+
 def get_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     key_ring: Annotated[JWTKeyRing, Depends(get_key_ring)],
+    revocation_list: JTIRevocationList | None = _REVOCATION_LIST_DEP,
 ) -> AuthenticatedUser:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(
@@ -205,7 +217,7 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
-        return key_ring.verify_token(credentials.credentials)
+        user = key_ring.verify_token(credentials.credentials)
     except jwt.PyJWTError as exc:
         # Generic message to client prevents error-oracle fingerprinting
         raise HTTPException(
@@ -213,6 +225,20 @@ def get_current_user(
             detail="Invalid or expired authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+
+    active_revocation = (
+        revocation_list
+        if isinstance(revocation_list, JTIRevocationList)
+        else get_jti_revocation_list()
+    )
+    if active_revocation.is_revoked(user.jti):
+        # Identical 401 response prevents revocation error-oracle leakage
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
 
 
 def require_admin(

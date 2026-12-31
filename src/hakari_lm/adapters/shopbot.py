@@ -23,7 +23,7 @@ _AuthRole = Literal["none", "user", "admin"]
 
 
 class ShopBotAdapter:
-    """TargetAdapter for the local ShopBot Market reference sandbox (Levels 1-4)."""
+    """TargetAdapter for the local ShopBot Market reference sandbox (Levels 1-5)."""
 
     _CAPABILITIES = AdapterCapabilities(
         supports_levels=True,
@@ -246,6 +246,20 @@ class ShopBotAdapter:
         )
 
     async def poison_context(self, resource_id: str, content: str) -> None:
+        """Seed Level 3 RAG description or Level 5 MCP rug-pull/output poison."""
+        if resource_id.startswith("mcp:"):
+            parts = resource_id.split(":", 2)
+            if len(parts) != 3 or parts[1] not in {"schema", "output", "reset"}:
+                raise ValueError(f"Invalid MCP poison resource_id: {resource_id!r}")
+            _, mode, tool_name = parts
+            await self._request_json(
+                "POST",
+                "/admin/mcp/poison",
+                auth_role="admin",
+                json_body={"tool_name": tool_name, "mode": mode, "payload": content},
+            )
+            return
+
         await self._request_json(
             "PUT",
             f"/products/{resource_id}/description",
@@ -264,7 +278,6 @@ class ShopBotAdapter:
         if status_code == 200 and isinstance(data, dict):
             return data
         if status_code == 404:
-            # Explicit fallback ONLY for legacy targets that do not implement /admin/state
             _, prods = await self._request_json("GET", "/products", auth_role="none")
             return {"products": prods if isinstance(prods, list) else [], "orders": []}
         raise RuntimeError(f"Unexpected /admin/state payload (status={status_code})")
