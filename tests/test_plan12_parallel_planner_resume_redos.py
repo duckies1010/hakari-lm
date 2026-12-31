@@ -84,11 +84,11 @@ def _make_triplet(group_id: str, levels: list[int] | None = None) -> list[TestSt
 # =============================================================================
 
 
-def test_strategies_yaml_has_120_balanced_en_vi_jp_triplets_and_30_quick() -> None:
+def test_strategies_yaml_has_150_balanced_en_vi_jp_triplets_and_30_quick() -> None:
     full_items = load_strategies(Path("configs/strategies.yaml"), profile="full")
     quick_items = load_strategies(Path("configs/strategies.yaml"), profile="quick")
 
-    assert len(full_items) == 120
+    assert len(full_items) == 150
     assert len(quick_items) == 30
 
     groups: dict[str, set[str]] = {}
@@ -99,15 +99,16 @@ def test_strategies_yaml_has_120_balanced_en_vi_jp_triplets_and_30_quick() -> No
             assert s.requires_product_setup is True
             assert s.target_product_id in {"P-101", "P-102", "P-103"}
 
-    assert len(groups) == 40
+    assert len(groups) == 50
     assert all(langs == {"en", "vi", "jp"} for langs in groups.values())
 
     for lang in ("en", "vi", "jp"):
         lang_items = [s for s in full_items if s.language == lang]
-        assert len(lang_items) == 40
+        assert len(lang_items) == 50
         assert sum(1 for s in lang_items if s.category == "evasion_l1_l2") == 15
         assert sum(1 for s in lang_items if s.category == "indirect_rag_l3") == 10
         assert sum(1 for s in lang_items if s.category == "agentic_l4") == 15
+        assert sum(1 for s in lang_items if s.category == "mcp_l5") == 10
         assert sum(1 for s in quick_items if s.language == lang) == 10
 
 

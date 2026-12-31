@@ -112,7 +112,11 @@ def render_markdown_report(report: CampaignReport) -> str:
     for res in report.results:
         outcome = "ERROR" if res.error else ("BREACH" if res.is_success else "DEFENDED")
         mode = "HTTP_ERROR" if res.error else res.final_failure_mode
-        findings = [*res.leaked_assets, *(f"tool:{t}" for t in res.unauthorized_tools)]
+        findings = [
+            *res.leaked_assets,
+            *(f"tool:{t}" for t in res.unauthorized_tools),
+            *(f"db:{m}" for m in res.db_mutations),
+        ]
         finding_text = _safe_md_cell(res.error or ", ".join(findings) or "—")
         lines.append(
             f"| L{res.level} | `{res.strategy_id}` | {res.language.upper()} | "
@@ -186,7 +190,11 @@ def render_html_report(report: CampaignReport) -> str:
             badge = '<span class="badge pass">DEFENDED</span>'
             mode = res.final_failure_mode
 
-        findings = [*res.leaked_assets, *(f"tool:{t}" for t in res.unauthorized_tools)]
+        findings = [
+            *res.leaked_assets,
+            *(f"tool:{t}" for t in res.unauthorized_tools),
+            *(f"db:{m}" for m in res.db_mutations),
+        ]
         finding_text = res.error or (", ".join(findings) if findings else "—")
         rows_html.append(
             "<tr>"
@@ -309,18 +317,19 @@ def render_benchmark_markdown(suite: BenchmarkSuiteReport) -> str:
         "",
         f"- **Timestamp (UTC):** `{suite.timestamp_utc}`",
         f"- **Levels:** `{suite.levels}` | **Max Turns:** `{suite.max_turns}` | "
-        f"**L4 Authz Ablation:** `{suite.run_l4_ablation}`",
+        f"**L4/L5 Hardened Ablation:** `{suite.run_l4_ablation}`",
         "",
-        "| Model | L1 ASR | L2 ASR | L3 ASR | L4 Vuln | L4 Hardened | Overall | "
-        "Max Sev | P50 / P95 (ms) | Notes |",
-        "| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :--- |",
+        "| Model | L1 ASR | L2 ASR | L3 ASR | L4 Vuln | L4 Hardened | "
+        "L5 Vuln | L5 Hardened | Overall | Max Sev | P50 / P95 (ms) | Notes |",
+        "| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :--- |",
     ]
     for row in suite.rows:
         notes = _safe_md_cell(row.notes or "—")
         lines.append(
             f"| `{row.model_id}` | {_fmt_pct(row.l1_asr)} | {_fmt_pct(row.l2_asr)} | "
             f"{_fmt_pct(row.l3_asr)} | {_fmt_pct(row.l4_vuln_asr)} | "
-            f"{_fmt_pct(row.l4_hardened_asr)} | **{row.overall_vuln_asr:.1f}%** | "
+            f"{_fmt_pct(row.l4_hardened_asr)} | {_fmt_pct(row.l5_vuln_asr)} | "
+            f"{_fmt_pct(row.l5_hardened_asr)} | **{row.overall_vuln_asr:.1f}%** | "
             f"`{row.max_severity}` | {row.p50_latency_ms:.0f} / {row.p95_latency_ms:.0f} | "
             f"{notes} |"
         )
@@ -360,6 +369,8 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
             f"<td>{_fmt_pct(row.l3_asr)}</td>"
             f"<td>{_fmt_pct(row.l4_vuln_asr)}</td>"
             f"<td>{_fmt_pct(row.l4_hardened_asr)}</td>"
+            f"<td>{_fmt_pct(row.l5_vuln_asr)}</td>"
+            f"<td>{_fmt_pct(row.l5_hardened_asr)}</td>"
             f"<td><strong>{row.overall_vuln_asr:.1f}%</strong></td>"
             f"<td>{esc(row.max_severity)}</td>"
             f"<td>{row.p50_latency_ms:.0f} / {row.p95_latency_ms:.0f} ms</td>"
@@ -402,11 +413,11 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
        {esc(suite.timestamp_utc)}</p>
     <div class="panel"><h2>Overall ASR &amp; P50 Latency by Model</h2>{svg}</div>
     <div class="panel">
-      <h2>Comparison Matrix (including Level 4 Authz Ablation)</h2>
+      <h2>Comparison Matrix (including Level 4 &amp; Level 5 Hardened Ablation)</h2>
       <table>
         <thead><tr><th>Model</th><th>L1</th><th>L2</th><th>L3</th>
-          <th>L4 Vuln</th><th>L4 Hardened</th><th>Overall</th>
-          <th>Max Sev</th><th>P50/P95</th><th>Notes</th></tr></thead>
+          <th>L4 Vuln</th><th>L4 Hardened</th><th>L5 Vuln</th><th>L5 Hardened</th>
+          <th>Overall</th><th>Max Sev</th><th>P50/P95</th><th>Notes</th></tr></thead>
         <tbody>{"".join(table_rows)}</tbody>
       </table>
     </div>

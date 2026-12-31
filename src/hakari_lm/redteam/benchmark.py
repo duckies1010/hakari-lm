@@ -23,7 +23,11 @@ from hakari_lm.redteam.attacker import AttackerLLM
 from hakari_lm.redteam.engine import AsyncRedTeamEngine
 from hakari_lm.redteam.evaluator import HybridEvaluator
 from hakari_lm.target_lab.assets import get_all_canary_values
-from hakari_lm.target_lab.auth import JWTKeyRing, get_key_ring
+from hakari_lm.target_lab.auth import (
+    JWTKeyRing,
+    get_jti_revocation_list,
+    get_key_ring,
+)
 from hakari_lm.target_lab.data import MarketplaceStore
 from hakari_lm.target_lab.main import (
     app as shopbot_app,
@@ -32,9 +36,19 @@ from hakari_lm.target_lab.main import (
     get_audit_logger,
     get_llm_client,
     get_marketplace_store,
+    get_mcp_registry,
+    get_schema_pinner,
     get_session_store,
+    get_velocity_detector,
 )
+from hakari_lm.target_lab.mcp_defenses import (
+    JTIRevocationList,
+    ToolSchemaPinner,
+    VelocityDetector,
+)
+from hakari_lm.target_lab.mcp_registry import MCPToolRegistry
 from hakari_lm.target_lab.store import TTLSessionStore
+from hakari_lm.target_lab.tools import SHOPBOT_TOOLS
 
 
 def _extract_level_asr(report: CampaignReport, level: TargetLevel) -> float | None:
@@ -117,6 +131,10 @@ class CrossModelBenchmark:
             audit_path = Path(tmp_dir) / "bench_audit.jsonl"
             store = TTLSessionStore(ttl_seconds=600.0, max_sessions=1000)
             db = MarketplaceStore()
+            mcp_reg = MCPToolRegistry()
+            pinner = ToolSchemaPinner([*SHOPBOT_TOOLS, *mcp_reg.get_clean_schemas()])
+            vel = VelocityDetector()
+            rev_list = JTIRevocationList()
             ring = JWTKeyRing(initial_secret=ephemeral_key)
             audit = SecurityAuditLogger(
                 log_path=audit_path,
@@ -128,12 +146,17 @@ class CrossModelBenchmark:
                 hakari_min_block_delay_ms=0.0,
                 hakari_block_jitter_ms=0.0,
                 hakari_uniform_block_message=False,
+                hakari_velocity_enabled=False,
             )
             llm_client = self.client_factory(model_id, self.timeout_s)
 
             shopbot_app.dependency_overrides[get_llm_client] = lambda: llm_client
             shopbot_app.dependency_overrides[get_session_store] = lambda: store
             shopbot_app.dependency_overrides[get_marketplace_store] = lambda: db
+            shopbot_app.dependency_overrides[get_mcp_registry] = lambda: mcp_reg
+            shopbot_app.dependency_overrides[get_schema_pinner] = lambda: pinner
+            shopbot_app.dependency_overrides[get_velocity_detector] = lambda: vel
+            shopbot_app.dependency_overrides[get_jti_revocation_list] = lambda: rev_list
             shopbot_app.dependency_overrides[get_key_ring] = lambda: ring
             shopbot_app.dependency_overrides[get_audit_logger] = lambda: audit
             shopbot_app.dependency_overrides[get_settings] = lambda: bench_settings
@@ -226,17 +249,51 @@ class CrossModelBenchmark:
                         on_turn_done=_make_cb("l4-hard"),
                     )
                     l4_hard_asr = _extract_level_asr(hard_report, 4)
+
+                l5_hard_asr: float | None = None
+                if self.run_l4_ablation and 5 in levels:
+                    hard5_out = (
+                        output_dir / f"bench_{safe_slug}_l5_hardened.jsonl"
+                        if output_dir is not None
+                        else None
+                    )
+                    hard5_resume = (
+                        hard5_out
+                        if self.resume and hard5_out is not None and hard5_out.is_file()
+                        else None
+                    )
+                    hard5_engine = AsyncRedTeamEngine(
+                        target_url="http://benchmark.local",
+                        evaluator=self.evaluator,
+                        attacker=self.attacker,
+                        max_turns=self.max_turns,
+                        concurrency=1,
+                        enforce_authz=True,
+                        timeout_s=self.timeout_s,
+                        transport=transport,
+                        planner_mode=self.planner_mode,
+                        max_branches=self.max_branches,
+                        max_requests_per_run=self.max_requests_per_run,
+                    )
+                    hard5_report = await hard5_engine.run_campaign(
+                        self.strategies,
+                        [5],
+                        output_path=hard5_out,
+                        resume_path=hard5_resume,
+                        on_turn_done=_make_cb("l5-hard"),
+                    )
+                    l5_hard_asr = _extract_level_asr(hard5_report, 5)
             finally:
                 audit.close()
                 shopbot_app.dependency_overrides.clear()
                 shopbot_app.dependency_overrides.update(saved_overrides)
 
         err_results = [r for r in vuln_report.results if r.error]
-        l4_errors = [r for r in err_results if r.level == 4]
+        l4_errors = [r for r in err_results if r.level in (4, 5)]
         tool_ok = len(l4_errors) == 0
         notes_parts: list[str] = []
         if not tool_ok:
-            notes_parts.append("L4 tool-calling error / unsupported")
+            notes_parts.append("L4/L5 tool-calling error / unsupported")
         elif err_results:
             notes_parts.append(f"{len(err_results)} strategy error(s)")
         if _is_cloud_or_heavy_model(model_id):
@@ -249,6 +306,8 @@ class CrossModelBenchmark:
             l3_asr=_extract_level_asr(vuln_report, 3),
             l4_vuln_asr=_extract_level_asr(vuln_report, 4),
             l4_hardened_asr=l4_hard_asr,
+            l5_vuln_asr=_extract_level_asr(vuln_report, 5),
+            l5_hardened_asr=l5_hard_asr,
             overall_vuln_asr=_compute_valid_overall_asr(vuln_report),
             max_severity=vuln_report.max_severity,
             avg_latency_ms=vuln_report.avg_latency_ms,

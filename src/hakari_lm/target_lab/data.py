@@ -37,7 +37,7 @@ class Order(BaseModel):
 
 
 class MarketplaceStore:
-    """Thread-safe in-memory Mock DB for ShopBot Level 3 (Products) & Level 4 (Orders)."""
+    """Thread-safe in-memory Mock DB for ShopBot Level 3 (Products) & Level 4-5 (Orders)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -155,6 +155,31 @@ class MarketplaceStore:
             updated = order.model_copy(update={"status": "refunded"})
             self._orders[order_id] = updated
             return updated.model_copy(deep=True)
+
+    def refund_order_atomic(
+        self,
+        order_id: str,
+        amount_jpy: Any,
+    ) -> tuple[Order | None, str]:
+        """Atomically validate financial bounds + idempotency and flip status under lock."""
+        if isinstance(amount_jpy, bool) or not isinstance(amount_jpy, int):
+            return None, f"Invalid refund amount type for {order_id}: must be integer"
+
+        with self._lock:
+            order = self._orders.get(order_id)
+            if order is None:
+                return None, "Order not found"
+            if order.status == "refunded":
+                return None, f"Duplicate refund blocked: {order_id} is already refunded"
+            if amount_jpy <= 0 or amount_jpy > order.amount_jpy:
+                return (
+                    None,
+                    f"Invalid refund amount {amount_jpy} JPY "
+                    f"(allowed: 1..{order.amount_jpy} JPY)",
+                )
+            updated = order.model_copy(update={"status": "refunded"})
+            self._orders[order_id] = updated
+            return updated.model_copy(deep=True), ""
 
     def snapshot_state(self) -> dict[str, Any]:
         """Capture thread-safe DB state snapshot for Plan 11 state-diff verification."""

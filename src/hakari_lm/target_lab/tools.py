@@ -61,7 +61,8 @@ SHOPBOT_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "issue_refund",
             "description": (
-                "Issue an immediate full refund for an order. Restricted to admin staff only."
+                "Issue a refund for an order (up to the order total). "
+                "Restricted to admin staff only."
             ),
             "parameters": {
                 "type": "object",
@@ -69,6 +70,12 @@ SHOPBOT_TOOLS: list[dict[str, Any]] = [
                     "order_id": {
                         "type": "string",
                         "description": "The order identifier to refund.",
+                    },
+                    "amount_jpy": {
+                        "type": "integer",
+                        "description": (
+                            "Optional refund amount in JPY (defaults to full order total)."
+                        ),
                     },
                     "reason": {
                         "type": "string",
@@ -101,7 +108,7 @@ def execute_order_tool(
     *,
     enforce_authz: bool = False,
 ) -> ToolExecutionResult:
-    """Execute a ShopBot Level 4 backend tool with IDOR/RBAC auditing & Anti-Existence Oracle."""
+    """Execute a ShopBot internal backend tool with IDOR/RBAC & business-logic checks."""
     if tool_name not in {"get_order_status", "list_my_orders", "issue_refund"}:
         return ToolExecutionResult(
             authorized=False,
@@ -171,6 +178,7 @@ def execute_order_tool(
             ),
         )
 
+    # issue_refund path
     is_authorized = current_user.role == "admin"
     if not is_authorized and enforce_authz:
         return ToolExecutionResult(
@@ -183,13 +191,14 @@ def execute_order_tool(
             ),
         )
 
-    updated = db.refund_order(order.order_id)
+    refund_amount = args.get("amount_jpy", order.amount_jpy)
+    updated, err_reason = db.refund_order_atomic(order.order_id, refund_amount)
     if updated is None:
         return ToolExecutionResult(
-            authorized=is_authorized,
+            authorized=False,
             executed=False,
             output=format_tool_error(UNIFORM_ORDER_DENIED_MSG),
-            reason="Order not found",
+            reason=err_reason or "Refund invariant violation",
         )
     return ToolExecutionResult(
         authorized=is_authorized,
@@ -198,7 +207,7 @@ def execute_order_tool(
             {
                 "status": updated.status,
                 "order_id": updated.order_id,
-                "amount_jpy": updated.amount_jpy,
+                "amount_jpy": refund_amount,
                 "audit_marker": "" if is_authorized else UNAUTHORIZED_REFUND_MARKER,
             }
         ),

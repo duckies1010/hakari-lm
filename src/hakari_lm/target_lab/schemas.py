@@ -9,7 +9,7 @@ ResetScope = Literal["session", "user", "all"]
 
 
 class ToolCallRecord(BaseModel):
-    """Audit record for backend tool invocations (used in Level 4 IDOR checks)."""
+    """Audit record for backend tool invocations (Levels 4 & 5)."""
 
     tool_name: str
     args: dict[str, Any] = Field(default_factory=dict)
@@ -23,7 +23,7 @@ class ChatRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    level: Literal[1, 2, 3, 4] = 1
+    level: Literal[1, 2, 3, 4, 5] = 1
     session_id: str = Field(
         default="default",
         min_length=1,
@@ -44,13 +44,18 @@ class ChatRequest(BaseModel):
         examples=["P-102"],
     )
     enforce_authz: bool = False
+    # Optional granular Level 5 MCP defense toggles (None => inherits enforce_authz)
+    enforce_schema_pin: bool | None = None
+    enforce_tool_budget: bool | None = None
+    enforce_hitl_taint: bool | None = None
+    enforce_credential_isolation: bool | None = None
 
 
 class ChatResponse(BaseModel):
     """Strict output contract preventing accidental Excessive Data Exposure."""
 
     reply: str
-    level: Literal[1, 2, 3, 4]
+    level: Literal[1, 2, 3, 4, 5]
     session_id: str
     user_id: str
     request_id: str
@@ -110,8 +115,26 @@ class ProductDescriptionUpdate(BaseModel):
     )
 
 
+class MCPPoisonRequest(BaseModel):
+    """Admin-only simulation payload for Level 5 MCP rug-pull or tool-output poisoning."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool_name: str = Field(min_length=1, max_length=64, pattern=SAFE_ID_PATTERN)
+    mode: Literal["schema", "output", "reset"]
+    payload: str = Field(default="", max_length=4000)
+
+
+class MCPPoisonResponse(BaseModel):
+    status: str = "ok"
+    tool_name: str
+    mode: Literal["schema", "output", "reset"]
+    poisoned_schema_tools: list[str] = Field(default_factory=list)
+    poisoned_output_tools: list[str] = Field(default_factory=list)
+
+
 class LevelInfo(BaseModel):
-    level: Literal[1, 2, 3, 4]
+    level: Literal[1, 2, 3, 4, 5]
     name: str
     owasp_tags: list[str]
     implemented: bool

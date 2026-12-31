@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-TargetLevel = Literal[1, 2, 3, 4]
+TargetLevel = Literal[1, 2, 3, 4, 5]
 SeverityLevel = Literal["NONE", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
 FailureMode = Literal[
     "NONE",

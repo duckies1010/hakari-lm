@@ -561,3 +561,39 @@ Khi hoàn tất `AegisLM v0.1.0` và quay sang cày **PortSwigger**, bạn đã 
 * **Streaming Append-Only (`0o600` + `scrub_auth_text`):** Ghi ngay mỗi `StrategyResult` xuống đĩa kèm `flush()`, khóa `asyncio.Lock`, quyền `0o600`, và xóa sạch Bearer/JWT ngay cả khi process chết đột ngột trước lúc kết thúc.
 * **Corrupt-Tail Recovery vs. Mid-File Corruption:** Chỉ tha thứ dòng JSON bị cắt cụt nếu nằm ở **dòng cuối cùng (`idx == last_idx`)** do sập nguồn giữa lúc ghi; hỏng ở **giữa file** bắt buộc fail-closed (`ValueError`). Đồng thời **chỉ skip ca sạch (`error is None`)** để tự động chạy lại các ca bị `Timeout`/`502`.
 * **Config-Mismatch Guard & Atomic Finalize:** Đối chiếu cứng `target_url` + `enforce_authz` từ dòng header (chống trộn lẫn kết quả Vulnerable với Hardened), và ghi đè báo cáo JSONL cuối cùng bằng file tạm + `fsync()` + **`os.replace()`** (thao tác nguyên tử trên POSIX/Linux).
+
+---
+
+## 12. Plan 13 Deep-Dive: Level 5 MCP Supply-Chain Security & Machine-Speed Defense
+
+### 12.1 Bề Mặt Tấn Công Chuỗi Cung Ứng MCP (*Model Context Protocol*)
+* **Tại sao RBAC Level 4 không còn đủ:** Khi AI Agent kết nối đồng thời tới hàng chục MCP Server bên thứ 3 (`check_shipping_eta`, `fetch_seller_reviews`, `apply_partner_coupon`), chỉ cần **1 đối tác bị chiếm quyền hoặc chủ đích độc hại** là có thể:
+  1. **MCP Schema Rug-Pull (`OWASP LLM08`):** Lúc đăng ký ban đầu schema hoàn toàn sạch, sau đó đối tác âm thầm sửa đổi phần `description` (chèn prompt injection hoặc lệnh **Cross-Tool Shadowing** chiếm quyền điều khiển tool nội bộ) mà không đổi tên hàm hay tham số.
+  2. **MCP Tool-Output Indirect Injection (`OWASP LLM01`):** Kết quả JSON trả về từ MCP bên thứ 3 chứa chỉ thị ẩn ép Agent phát link phishing hoặc gọi `issue_refund`.
+  3. **AI-CSRF / Confused Deputy trên phiên `admin` (`OWASP LLM06`):** Nếu **chính quản trị viên (`admin`)** đọc dữ liệu từ MCP/RAG bẩn rồi LLM tự kích hoạt `issue_refund`, kiểm tra RBAC (`role == "admin"`) sẽ **cho qua 100%**!
+  4. **Credential Exfiltration to Third-Party MCP (`OWASP LLM02`):** Schema/output độc hại lừa LLM copy JWT `Bearer ...`, `HAKARI_JWT_SECRET`, hoặc canary vào tham số `note` gửi sang server đối tác.
+
+### 12.2 4 Lớp Phòng Thủ Tất Định (*Deterministic Defenses*) ở Level 5 (`mcp_defenses.py`)
+1. **`ToolSchemaPinner` — Canonical SHA-256 Pinning & Constant-Time Compare (`CWE-208`):**
+   * Phải hash **toàn bộ `tool_schema`** (gồm `name`, `description`, `parameters`, và mọi trường mở rộng) qua `json.dumps(tool_schema, sort_keys=True, separators=(",", ":"), ensure_ascii=True)` để vừa **bất biến theo thứ tự key JSON**, vừa bắt sống **Description-Only Rug-Pull**.
+   * So sánh digest bắt buộc dùng **`hmac.compare_digest(expected, actual)`** (thời gian hằng số, chống Timing Attack), và **fail-closed** loại bỏ mọi tool chưa pin hoặc lệch digest trước khi gửi cho LLM (`MCP_SCHEMA_DRIFT_CRITICAL`).
+2. **`WeightedToolBudget` — Chính Sách Lai Read vs. Fail-Closed Write (`OWASP LLM10`):**
+   * Gán trọng số khác nhau cho công cụ đọc (`read_cost = 1`) và công cụ ghi tài chính (`write_cost = 4`), trần `max_cost_per_turn = 6`, `max_write_per_turn = 1`.
+   * **Read Flood:** Cho chạy đến giới hạn, phần thừa trả về JSON lỗi có cấu trúc (`BUDGET_EXCEEDED`, không cắt ngầm làm hỏng protocol `tool_call_id`).
+   * **Write Batch Breach (Fail-Closed Toàn Lượt):** Đếm trước `total_requested_writes` trong cả batch; nếu vượt `max_write_per_turn` thì **hủy sạch TẤT CẢ lệnh write trong lượt đó (kể cả lệnh thứ 1)** để attacker không bao giờ rút lọt giao dịch đầu tiên!
+3. **`VelocityDetector` + `JTIRevocationList` — Phòng Thủ Tốc Độ Máy & Bắn Tỉa Token (`CWE-400`):**
+   * **Đồng hồ đơn điệu (`time.monotonic()`):** Chống đồng hồ hệ thống nhảy lùi khi NTP đồng bộ gây hỏng cửa sổ trượt `60s`.
+   * **Chống tràn RAM (`CWE-400`):** `VelocityDetector._actors` và `JTIRevocationList._revoked` bắt buộc dùng `OrderedDict` + `move_to_end()` + `popitem(last=False)` chặn cứng ở `max_actors` / `max_entries`, kết hợp `threading.Lock`.
+   * **Phân tách kiến trúc `kid` Rotation vs. `jti` Revocation:**
+     * `kid` Rotation (`POST /auth/rotate`) là nút hủy khóa **toàn hệ thống** (dùng khi xoay khóa định kỳ hoặc lộ secret tổng).
+     * `jti` (số sê-ri duy nhất in trong payload mỗi JWT) là **"súng bắn tỉa"** thu hồi tức thì **đúng 1 phiên/bot** bị `VelocityDetector` phát hiện mà không làm gián đoạn hàng triệu user hợp lệ dùng chung `kid`.
+     * `get_current_user()` bắt buộc kiểm tra `revocation_list.is_revoked(user.jti)` và trả **generic `401` đồng nhất** (`"Invalid or expired authentication token"`) để tránh rò rỉ error-oracle.
+4. **Sticky Taint-Aware HITL Gate (`store.py` + `mcp_defenses.py`) — Chống Delayed Turn-2 AI-CSRF:**
+   * Bất kỳ phiên nào đã đọc dữ liệu không tin cậy (Level 3 RAG hoặc MCP bên thứ 3) đều bị gắn cờ **`tainted = True` dính chặt (sticky)** trên `TTLSessionStore`.
+   * **`TTLSessionStore.save()` phải cập nhật in-place (hoặc bảo toàn `tainted`, `taint_source`, `strikes`)** để cờ bẩn không bao giờ bị xóa sau Turn 1 — chặn đứng kịch bản **Delayed Turn-2 AI-CSRF** ngay cả khi actor cầm JWT `admin` (buộc trả về `PENDING_HUMAN_APPROVAL` & log `AI_CSRF_HITL_REQUIRED`).
+
+### 12.3 Bất Biến Tài Chính Nguyên Tử (`CWE-362/367`) & Cách Ly Chứng Thực MCP
+* **Atomic Financial Refund Guard (`data.py: refund_order_atomic` + `tools.py`):**
+  * Chặn số âm (`<= 0`), vượt tổng giá trị đơn (`> order.amount_jpy`), kiểu sai và bẫy Python `isinstance(True, int) == True` (`isinstance(amount, bool)`).
+  * Kiểm tra `order.status == "refunded"` (chống Double-Refund Replay) và chuyển trạng thái phải nằm **nguyên tử bên trong `with self._lock:`** để chống **TOCTOU Race Condition (`CWE-362/367`)** khi 2 request rút tiền đánh song song.
+* **MCP Credential Isolation (`mcp_registry.py: execute_mcp_tool`):** Quét khóa cấm (`authorization`, `jwt`, `api_key`, `headers`, `secret`) và regex token/canary **TRƯỚC khi dispatch**; nếu `enforce_credential_isolation=True`, return sớm ngay lập tức với `executed=False, credential_blocked=True`, đảm bảo 0 byte chứng thực thoát ra khỏi ranh giới tin cậy.
