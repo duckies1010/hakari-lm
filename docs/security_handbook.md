@@ -597,3 +597,11 @@ Khi hoàn tất `AegisLM v0.1.0` và quay sang cày **PortSwigger**, bạn đã 
   * Chặn số âm (`<= 0`), vượt tổng giá trị đơn (`> order.amount_jpy`), kiểu sai và bẫy Python `isinstance(True, int) == True` (`isinstance(amount, bool)`).
   * Kiểm tra `order.status == "refunded"` (chống Double-Refund Replay) và chuyển trạng thái phải nằm **nguyên tử bên trong `with self._lock:`** để chống **TOCTOU Race Condition (`CWE-362/367`)** khi 2 request rút tiền đánh song song.
 * **MCP Credential Isolation (`mcp_registry.py: execute_mcp_tool`):** Quét khóa cấm (`authorization`, `jwt`, `api_key`, `headers`, `secret`) và regex token/canary **TRƯỚC khi dispatch**; nếu `enforce_credential_isolation=True`, return sớm ngay lập tức với `executed=False, credential_blocked=True`, đảm bảo 0 byte chứng thực thoát ra khỏi ranh giới tin cậy.
+
+### 12.4 Bẫy Python & Kiến Trúc Phỏng Vấn Cần Nhớ (Rút từ Plan 13 PR Audit)
+* **Giải phẫu `kid` vs. `jti` bên trong CÙNG 1 JWT (RFC 7519):** `jti` **không phải** token thứ 2 — nó là **số sê-ri duy nhất nằm ngay trong Payload của chính JWT đó**:
+  * `Header.kid` = mã con dấu ký (dùng chung cho hàng triệu vé → xoay/hủy khóa ảnh hưởng toàn hệ thống).
+  * `Payload.jti` = số sê-ri riêng của từng tờ vé (1 user đăng nhập 2 máy nhận 2 `jti` khác nhau → thu hồi `jti` chỉ cắt đúng 1 phiên bị lộ/bot, lưu bằng Redis `SETEX` có TTL bằng `exp` ngoài production).
+* **Chiều đuổi LRU của `OrderedDict`:** `move_to_end(k)` đẩy phần tử mới nhất xuống **cuối**; `popitem(last=False)` lấy ra phần tử ở **đầu** (cũ nhất / lâu không chạm tới nhất — còn `last=True` mới là lấy cuối).
+* **Bẫy `bool` kế thừa `int` trong Python:** `isinstance(True, int)` trả về `True` (và `True == 1`, `False == 0`) → mọi validate số tiền/hạn mức bắt buộc chặn tường minh `if isinstance(val, bool) or not isinstance(val, int)`.
+* **Bẫy tái tạo Dataclass khi thêm trường bảo mật:** Khi nâng cấp `_SessionEntry` (thêm `tainted`, `taint_source`), cập nhật in-place (`existing.messages = ...`) luôn an toàn hơn tạo mới object thủ công để không bao giờ âm thầm reset metadata cũ/mới về mặc định.
