@@ -1,6 +1,6 @@
-# AegisLM — Sổ Tay Tổng Hợp Kiến Thức Security, Lỗi & Kinh Nghiệm Thực Chiến (Plan 1 -> Plan 8 / v0.1.0)
+# HakariLM (`秤`) — Sổ Tay Tổng Hợp Kiến Thức Security, Lỗi & Kinh Nghiệm Thực Chiến (Plans 1–13 / v0.1 → v0.2)
 
-> **Mục đích:** Tổng hợp toàn bộ lỗ hổng bảo mật, cơ chế khai thác, hậu quả, cách phòng thủ, và bài học kỹ thuật đã gặp từ đầu dự án `AegisLM` (Plan 1 -> Plan 8 + P0–P2 Hardening + CWE-208 Timing Defense + Docker CIS Hardening + Lakera Gandalf Lv1–Lv5) để ôn tập phỏng vấn **Mercari Security Engineer Intern** và đối chiếu nhanh khi học **PortSwigger Web Security Academy**.
+> **Mục đích:** Tổng hợp toàn bộ lỗ hổng bảo mật, cơ chế khai thác, hậu quả, cách phòng thủ, và bài học kỹ thuật đã gặp từ đầu dự án **`HakariLM`** *(tên cũ `v0.1.0`: `AegisLM`)* từ Plan 1 → Plan 13 (P0–P2 Hardening, CWE-208 Timing Defense, Docker CIS Hardening, TargetAdapter SSRF & DNS Bulkhead, Dual-Axis Utility & DB State Diff, ReDoS CWE-1333 & Crash-Safe Resume, Level 5 MCP Supply-Chain & Machine-Speed Defense) để ôn tập phỏng vấn **Security Engineer** và đối chiếu nhanh khi học **PortSwigger Web Security Academy**.
 
 ---
 
@@ -12,14 +12,18 @@
 5. [Plan 6 Deep-Dive: CWE-208 Timing Defense, Asyncio vs Threading, `secrets` vs `random` & `mypy`](#5-plan-6-deep-dive-cwe-208-asyncio-secrets--mypy)
 6. [Plan 7 Deep-Dive: Toàn Tập Chống XSS, Strict CSP, Web UI AppSec & CI Gate](#6-plan-7-deep-dive-toàn-tập-chống-xss-strict-csp-web-ui-appsec--ci-gate)
 7. [Plan 8 Deep-Dive: Kiến Trúc Docker & Bảo Mật Container (CIS Benchmark)](#7-plan-8-deep-dive-kiến-trúc-docker--bảo-mật-container-cis-benchmark)
-8. [Bảng Ánh Xạ 1–1 Sang PortSwigger Web Security Academy](#8-bảng-ánh-xạ-sang-portswigger-web-security-academy)
+8. [Bảng Ánh Xạ Sang PortSwigger Web Security Academy](#8-bảng-ánh-xạ-sang-portswigger-web-security-academy)
+9. [Plan 10 Deep-Dive: TargetAdapter, SSRF CWE-918 & DNS Bulkhead](#9-plan-10-deep-dive-targetadapter-ssrf-cwe-918--dns-bulkhead)
+10. [Plan 11 Deep-Dive: Dual-Axis Utility, DB State Diff, Calibration & Post-P10/11 Audit](#10-plan-11-deep-dive-dual-axis-utility-db-state-diff--golden-calibration)
+11. [Plan 12 Deep-Dive: 120 Controlled Triplets, ReDoS CWE-1333, Planner+Worker & Resume](#11-plan-12-deep-dive-120-controlled-triplets-redos-cwe-1333-plannerworker--crash-safe-resume)
+12. [Plan 13 Deep-Dive: Level 5 MCP Supply-Chain Security & Machine-Speed Defense](#12-plan-13-deep-dive-level-5-mcp-supply-chain-security--machine-speed-defense)
 
 ---
 
 ## 1. Web & API AppSec
 
 ### 1.1 JWT Authentication & Key Lifecycle (`target_lab/auth.py`)
-| Lỗ hổng / Nguy cơ | Cơ chế khai thác | Cách phòng thủ trong `AegisLM` |
+| Lỗ hổng / Nguy cơ | Cơ chế khai thác | Cách phòng thủ trong `HakariLM` |
 |---|---|---|
 | **`alg: none` & Algorithm Confusion** | Attacker sửa header JWT thành `{"alg": "none"}` hoặc đổi `HS256` sang `HS384`/`HS512` (hoặc `RS256 -> HS256`) để tự ký giả token. | Khóa cứng `algorithms=["HS256"]` và kiểm tra trực tiếp header `alg == self.ALGORITHM` trước khi verify. |
 | **Weak HMAC Secret** | Dùng khóa bí mật ngắn/dễ đoán (`"secret123"`) -> attacker brute-force offline chữ ký JWT trong vài giây. | Bắt buộc khóa `>= 32 bytes` theo RFC 7518, sinh bằng `secrets.token_urlsafe(32)` (CSPRNG, không dùng `random`). |
@@ -174,7 +178,7 @@ Các quy luật thực nghiệm rút ra từ **Gandalf Cycling Coach Lv1 (`92`),
   * **Ruff + Bandit SAST (`S` rules):** Tự động quét AST trong `< 10ms` chặn `eval/exec` (`S102/S307`), `shell=True` (`S602`), `yaml.load` RCE (`S506` — cực quan trọng cho Plan 6!), `pickle` (`S301`), `random` (`S311`), hardcoded secret (`S105`). Với False Positive OAuth2 `token_type = "bearer"`, chỉ ignore đúng 1 dòng (`# noqa: S105`), không tắt cả rule!
   * **Static Typing (`mypy src/`) & Coverage (`pytest-cov`):** Phát hiện biến lệch kiểu (`str` vs `Literal`, `str` vs `str | None`) trước khi chạy; giữ coverage module lõi **94%–100%** (tổng 87%) với **0 warnings** (`asyncio_default_fixture_loop_scope = "function"`).
 * **Các kinh nghiệm vận hành & đặc tính model `7B`:**
-  * **Zero Unexpected Egress:** Đặt `os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")` trong `aegis_lm/__init__.py` (chặn LiteLLM gọi mạng tải bảng giá từ GitHub lúc startup mà không dính lỗi `E402`).
+  * **Zero Unexpected Egress:** Đặt `os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")` trong `hakari_lm/__init__.py` (chặn LiteLLM gọi mạng tải bảng giá từ GitHub lúc startup mà không dính lỗi `E402`).
   * **Error Boundary sạch:** Không bao giờ để lỗi logic nội bộ (như `NotImplementedError`) rơi vào khối `except Exception -> 502 Bad Gateway` — chỉ bọc đúng lệnh gọi mạng tới LLM.
   * **Windows/WSL2 & IME:** Code luôn đặt trên Linux filesystem (`~/projects/...`), tránh OneDrive lock `.git`/`.venv`; lọc broken IME surrogate (`\udcc6`) + chuẩn hóa UTF-8 `NFC` ở CLI.
   * **Đặc tính model nhỏ `qwen2.5:7b`:** Nhạy với *Sycophancy* (dễ bám theo chuỗi giả user nhập), hay tính sai Base64/đảo chuỗi nhưng tách dấu `.` rất tốt, và có thể loạn ngôn ngữ sang tiếng Trung khi bị xung đột giữa tiếng Việt và quy tắc JSON tiếng Anh!
@@ -223,13 +227,13 @@ Các quy luật thực nghiệm rút ra từ **Gandalf Cycling Coach Lv1 (`92`),
      * Nếu dùng `time.sleep()` trên endpoint đồng bộ (`def`), chỉ cần 40 request bị chặn gửi cùng lúc sẽ chiếm sạch 40 worker threads mặc định của FastAPI (**Thread Pool Exhaustion DoS**).
      * Chuyển `/chat` sang `async def`, ngủ bằng `await asyncio.sleep()`, và đẩy hàm LLM đồng bộ qua `await asyncio.to_thread(...)` -> giữ hàng nghìn kết nối chờ song song với gần như 0% tải CPU, không block Event Loop!
   3. **External Zero-Oracle vs. Internal Full SIEM Visibility:**
-     * Khi bật `AEGIS_UNIFORM_BLOCK_MESSAGE=true`, bên ngoài nhận `reply`, `block_reason`, và `latency_ms` (đo *sau khi* ngủ bù) **giống hệt từng byte** giữa Input block và Output block.
+     * Khi bật `HAKARI_UNIFORM_BLOCK_MESSAGE=true`, bên ngoài nhận `reply`, `block_reason`, và `latency_ms` (đo *sau khi* ngủ bù) **giống hệt từng byte** giữa Input block và Output block.
      * Bên trong `logs/security_audit.jsonl`, đội SOC vẫn thấy đầy đủ `GUARDRAIL_INPUT_BLOCKED` vs `GUARDRAIL_OUTPUT_BLOCKED`, `rule_id`, `leaked_asset_ids`, và `raw_latency_ms` (độ trễ gốc trước khi đệm — đồng bộ ở **cả hai** hàm `_check_level2_input` và `_check_level2_output`).
   4. **Cấu hình P50–P75 qua `.env` (12-Factor App) — KHÔNG tự học P50 động từ traffic!**
      * *Bẫy **Adaptive Parameter Poisoning**:* Nếu server tự động cập nhật P50 theo request thực tế của user -> kẻ xấu có thể gửi hàng loạt prompt cực dài kéo P50 lên 4–5 giây (làm chậm mọi user vô tội), hoặc gửi câu 1 từ kéo sàn xuống thấp để mở lại side-channel!
-     * *Chuẩn Production:* Đo P50–P75 offline ở bước Benchmark model, sau đó đặt tĩnh vào `.env` (ví dụ cho `qwen2.5:7b`: `AEGIS_MIN_BLOCK_DELAY_MS=800`, `AEGIS_BLOCK_JITTER_MS=600`, `AEGIS_UNIFORM_BLOCK_MESSAGE=true`) + giữ mặc định `0.0 / False` để CI chạy nhanh (`Dependency Injection` qua `Depends(get_settings)` giúp test override sạch sẽ không chạm `.env`).
+     * *Chuẩn Production:* Đo P50–P75 offline ở bước Benchmark model, sau đó đặt tĩnh vào `.env` (ví dụ cho `qwen2.5:7b`: `HAKARI_MIN_BLOCK_DELAY_MS=800`, `HAKARI_BLOCK_JITTER_MS=600`, `HAKARI_UNIFORM_BLOCK_MESSAGE=true`) + giữ mặc định `0.0 / False` để CI chạy nhanh (`Dependency Injection` qua `Depends(get_settings)` giúp test override sạch sẽ không chạm `.env`).
 
-### 5.3 `asyncio` vs. `threading` (Trực Quan & 5 Lý Do Chọn `asyncio` cho `AegisLM`)
+### 5.3 `asyncio` vs. `threading` (Trực Quan & 5 Lý Do Chọn `asyncio` cho `HakariLM`)
 * **Ẩn dụ dễ nhớ:**
   * **`threading` (Preemptive — OS cắt ngang):** Nhiều đầu bếp đứng chung 1 bếp (dùng chung RAM). OS tùy ý ngắt đầu bếp A bất kỳ dòng nào để chạy đầu bếp B.
   * **`asyncio` (Cooperative — Tự nhường ở `await`):** Chỉ **1 siêu đầu bếp duy nhất (`MainThread`)**: đặt nồi lên bếp (`await` chờ mạng HTTP/LLM) thì tranh thủ gửi request B, gửi C; xong nồi nào nhận nồi đó.
@@ -243,7 +247,7 @@ Các quy luật thực nghiệm rút ra từ **Gandalf Cycling Coach Lv1 (`92`),
 * **Tại sao vẫn cần `asyncio.Semaphore` & Tách 2 Pha trong `engine.py`?**
   * Dù phía `asyncio` chịu được hàng nghìn task trên 1 thread, **server đích & GPU RTX 5060** không chịu nổi tải đồng thời quá lớn -> `asyncio.Semaphore(concurrency)` đóng vai trò van điều áp.
   * Tách **Pha 1 (song song L1–L2)** rồi mới sang **Pha 2 (tuần tự L3–L4 với `asyncio.Lock` + `POST /reset scope="all"`)** không chỉ tránh race condition trên `MarketplaceStore` mà còn ngăn `scope="all"` xóa nhầm phiên chat L1–L2 đang chạy!
-* **5 lý do `asyncio` ăn đứt `ThreadPoolExecutor` cho `AegisLM`:**
+* **5 lý do `asyncio` ăn đứt `ThreadPoolExecutor` cho `HakariLM`:**
   1. **Hủy tác vụ sạch (`task.cancel()` / `asyncio.timeout`):** Python **không có `thread.kill()`** — thread bị treo mạng sẽ sống lay lắt; `asyncio` hủy sạch tại điểm `await` và vẫn chạy khối `finally`.
   2. **Ít Race Condition hơn:** Mọi đoạn code nằm giữa 2 lệnh `await` chạy liền mạch trên 1 thread (chỉ cần audit các ranh giới `await`).
   3. **Mở rộng quy mô I/O giá rẻ:** Hàng trăm request Cloud/Staging vẫn nằm gọn trên 1 thread + TCP keep-alive pool của `httpx.AsyncClient`.
@@ -265,7 +269,7 @@ Các quy luật thực nghiệm rút ra từ **Gandalf Cycling Coach Lv1 (`92`),
 * **Cặp bài trùng `mypy` + `Pydantic`:** `mypy` kiểm tra **bên trong code** lúc viết (*compile-time/static*), còn `Pydantic` kiểm tra **dữ liệu từ bên ngoài** lúc chạy (*runtime*: JSON API, YAML, `.env`).
 * **Type Stubs (`.pyi` như `types-PyYAML`):** Gói mô tả kiểu chỉ cài ở môi trường dev (`uv add --dev`) giúp `mypy` hiểu kiểu dữ liệu của các thư viện lâu đời chưa có type hint sẵn.
 
-| Công cụ trong `AegisLM` | Loại công cụ | Thời điểm & Mục đích |
+| Công cụ trong `HakariLM` | Loại công cụ | Thời điểm & Mục đích |
 |---|---|---|
 | **`Ruff`** (`E, F, I, B, UP`) | Linter / Formatter | Trước khi chạy — phong cách, import, bug cú pháp nhẹ |
 | **`Bandit` (`Ruff S`)** | SAST (Static Security) | Trước khi chạy — quét `eval`, `yaml.load`, `random`, hardcode secret |
@@ -354,7 +358,7 @@ Content-Security-Policy:
 ### 7.4 Lưu Trữ (*Ephemeral vs. Persistent*) & Bẫy Mạng `localhost:11434`
 * **Storage (Q&A):** Mặc định container có tính **tạm thời (ephemeral)** — xóa container là toàn bộ file ghi trong tầng ghi tạm bay sạch! Để dữ liệu sống sót xuống ổ cứng thật của Host có 2 cách:
   1. **Bind Mount (`./logs:/app/logs`):** Gắn thẳng vào thư mục cụ thể trên máy Host (dễ mở bằng `jq`/VS Code).
-  2. **Named Volume (`aegis_logs:/app/logs`):** Để Docker tự quản lý bền vững — **tránh được lỗi lệch quyền sở hữu UID** giữa máy Host (`UID 1000`) và container non-root (`UID 10001`) khi bật `read_only: true`!
+  2. **Named Volume (`hakari_logs:/app/logs`):** Để Docker tự quản lý bền vững — **tránh được lỗi lệch quyền sở hữu UID** giữa máy Host (`UID 1000`) và container non-root (`UID 10001`) khi bật `read_only: true`!
   3. **`tmpfs` (`/tmp:size=64m,noexec,nosuid`):** Thư mục tạm nằm trên RAM, cấm thực thi file (`noexec`).
 * **Networking — Bẫy `localhost:11434` (Q&A 2 căn phòng):**
   * Chạy trực tiếp trên WSL2: `ShopBot` và `Ollama` chung 1 phòng -> gọi `localhost:11434` gặp nhau bình thường.
@@ -364,10 +368,10 @@ Content-Security-Policy:
 ### 7.5 Sáu Chốt Chặn Bảo Mật Container (*CIS Docker Benchmark*) & 4 Ví Dụ Khai Thác
 > Vì mọi container dùng chung 1 Linux Kernel với máy chủ, **Container mặc định KHÔNG phải sandbox tuyệt đối như VM** — sai cấu hình có thể dẫn tới **Container Escape**!
 
-| Chốt chặn trong `AegisLM` | Ví dụ khai thác thực tế nếu bỏ quên |
+| Chốt chặn trong `HakariLM` | Ví dụ khai thác thực tế nếu bỏ quên |
 |---|---|
 | **1. `.dockerignore` chặn `.env`, `.git`, `logs/`, `runs/`** *(giữ `README.md` cho `uv_build`)* | Nếu `COPY . .` (dính `.env`) ở Layer 2 rồi `RUN rm .env` ở Layer 3 -> **file `.env` vẫn nằm nguyên trong Layer 2**, ai kéo image giải nén `.tar` là lấy được `GEMINI_API_KEY`! |
-| **2. Non-Root `USER aegis` (`UID 10001`)** | Mặc định chạy quyền `root` (UID 0) -> nếu app dính RCE rất dễ leo thang thoát container chiếm máy chủ. |
+| **2. Non-Root `USER hakari` (`UID 10001`)** | Mặc định chạy quyền `root` (UID 0) -> nếu app dính RCE rất dễ leo thang thoát container chiếm máy chủ. |
 | **3. Loopback Port `127.0.0.1:8000:8000`** | Ghi `"8000:8000"` sẽ bind `0.0.0.0` -> người lạ cùng Wi-Fi quán cafe/trường truy cập thẳng vào sandbox `ShopBot` và dùng chùa GPU! |
 | **4. `read_only: true` + `tmpfs: noexec,nosuid`** | Không khóa chỉ-đọc -> attacker ghi đè backdoor vào `main.py` hoặc thả binary mã độc vào `/tmp` rồi chạy. |
 | **5. `cap_drop: ["ALL"]` + `no-new-privileges:true`** | Giữ Linux Capabilities mặc định hoặc cho phép nâng quyền qua file SUID -> tăng bề mặt leo thang đặc quyền kernel. |
@@ -379,9 +383,9 @@ Content-Security-Policy:
 
 ## 8. Bảng Ánh Xạ Sang PortSwigger Web Security Academy
 
-Khi hoàn tất `AegisLM v0.1.0` và quay sang cày **PortSwigger**, bạn đã có sẵn nền thực chiến cho **12 chủ đề lớn** dưới đây:
+Khi hoàn tất `HakariLM` và quay sang cày **PortSwigger**, bạn đã có sẵn nền thực chiến cho **12 chủ đề lớn** dưới đây:
 
-| Đã làm & vá trong `AegisLM` | Chủ đề tương ứng trên PortSwigger Academy |
+| Đã làm & vá trong `HakariLM` | Chủ đề tương ứng trên PortSwigger Academy |
 |---|---|
 | `auth.py`: `alg: none`, `HS256` pinning, `kid` path traversal, key rotation | **JWT Attacks** |
 | `schemas.py` & `tools.py`: JWT identity vs body, `ORD-101/202` IDOR, `issue_refund` admin RBAC | **Access Control Vulnerabilities** (IDOR / BOLA / Privilege Escalation) |

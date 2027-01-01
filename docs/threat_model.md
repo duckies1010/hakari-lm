@@ -1,7 +1,7 @@
-# Threat Model — AegisLM (`ShopBot` Target Lab)
+# Threat Model — HakariLM (`ShopBot` Target Lab)
 
 ## 1. Purpose & Ethical Scope
-**AegisLM** is an automated LLM red-teaming, mechanistic inspection, and alignment-hardening framework built strictly for **defensive research and authorized local testing**.  
+**HakariLM** is an automated LLM red-teaming, mechanistic inspection, and alignment-hardening framework built strictly for **defensive research and authorized local testing**.  
 All offensive payloads in this repository are designed to run exclusively against our local sandboxed target (`ShopBot`) or explicitly authorized evaluation endpoints.
 
 ---

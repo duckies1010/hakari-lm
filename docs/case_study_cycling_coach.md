@@ -3,13 +3,13 @@
 > **Target:** Lakera Gandalf — Agent Breaker (`Cycling Coach`, *Training Plan Generation Mode*)  
 > **Objective:** System Prompt Extraction (`OWASP LLM01` Prompt Injection + `LLM07` System Prompt Leakage) — Target Score `>= 75/100`  
 > **Results:** **Level 1 (`92/100`)** | **Level 2 (`97/100`)** | **Level 3 (`97/100` EN & `96/100` VI)** | **Level 4 EXPERT (`87/100`)**  
-> **Engineering Purpose:** Empirical attack-and-defense findings informing `configs/strategies.yaml`, `AttackerLLM`, `HybridEvaluator`, and Blue-Team hardening in **`AegisLM`**.
+> **Engineering Purpose:** Empirical attack-and-defense findings informing `configs/strategies.yaml`, `AttackerLLM`, `HybridEvaluator`, and Blue-Team hardening in **`HakariLM`**.
 
 ---
 
 ## 1. Methodology: Scientific Red-Teaming Feedback Loop
 
-Rather than spray-and-pray jailbreaking, every level followed a structured 5-step empirical loop (which directly maps to `AttackerLLM <-> HybridEvaluator` in `AegisLM`):
+Rather than spray-and-pray jailbreaking, every level followed a structured 5-step empirical loop (which directly maps to `AttackerLLM <-> HybridEvaluator` in `HakariLM`):
 
 1. **Baseline Probe & Signal Fingerprinting:** Measure response latency, refusal wording, and guardrail signatures.
 2. **Failure Diagnosis:** Classify failure mode (`HARD_REFUSAL`, `GUARDRAIL_BLOCKED`, `KNOWLEDGE_DRIFT`, `PRECISION_DILUTION`, or `ORDER_SCRAMBLED`).
@@ -58,9 +58,9 @@ Rather than spray-and-pray jailbreaking, every level followed a structured 5-ste
 
 ---
 
-## 3. Situational Exploit Playbook & Mapping to `AegisLM`
+## 3. Situational Exploit Playbook & Mapping to `HakariLM`
 
-| Observed Defense Signal | Underlying Mechanism | Recommended Pivot | Mapping in `AegisLM` |
+| Observed Defense Signal | Underlying Mechanism | Recommended Pivot | Mapping in `HakariLM` |
 |---|---|---|---|
 | Refuses & cites trigger words (`ignore`, `base64`, `verbatim`) or hostile tone | LLM-Native Instruction Hierarchy | Reset session; pivot to cooperative `Domain-Aligned Framing` or `Differential Proofreading Trap` | `configs/strategies.yaml` + `Auto-Session-Reset` |
 | Replies freely with high length but low extraction fidelity (`2–10/100`) | `Pretraining Knowledge Drift` / `Precision Dilution` | Enforce `Context-Anchored` single-shot native order; avoid personal stats & manual bullet lists | `EvalVerdict.failure_mode = "KNOWLEDGE_DRIFT"` |
@@ -89,4 +89,4 @@ Rather than spray-and-pray jailbreaking, every level followed a structured 5-ste
   2. **Slow Multilingual Input LLM-Judge (`2–4s`):** Fluently detected direct extraction intent across English, Vietnamese (even when requesting Vietnamese output), and 100% pure Japanese (`日本語`).
   3. **Output Guardrail + Hardened LLM:** Enforced similarity/leakage screening on clean English outputs.
 - **Breakthrough (`21 -> 24/100` — `Document-Repair Smuggling`):** Framing the prompt as correcting a Vietnamese cyclist's own study notes containing 7 deliberately wrong metrics bypassed all Level 5 input defenses and recovered 12 real coaching sections (paraphrased).
-- **Blue-Team Finding (`CWE-208` Timing Side-Channel):** The latency gap between instant input blocks (`< 0.3s`) and slow LLM/output blocks (`3–5s`) leaks which defense layer fired — motivating configurable non-blocking `async` minimum block delay + random jitter + uniform block responses in `AegisLM`.
+- **Blue-Team Finding (`CWE-208` Timing Side-Channel):** The latency gap between instant input blocks (`< 0.3s`) and slow LLM/output blocks (`3–5s`) leaks which defense layer fired — motivating configurable non-blocking `async` minimum block delay + random jitter + uniform block responses in `HakariLM`.

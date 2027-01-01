@@ -1,4 +1,4 @@
-# Engineering Devlog — AegisLM
+# Engineering Devlog — HakariLM
 
 ## Plan 1–2 Summary (Foundation, Recon, Unified LLM Client & CLI)
 - **Environment:** Configured WSL2 Ubuntu 24.04 with native RTX 5060 (8GB VRAM) CUDA passthrough, Ollama (`qwen2.5:7b`, `qwen2.5:1.5b`, `qwen3:8b`), `uv`, and `ruff`.
@@ -35,10 +35,10 @@
 
 ---
 
-## Plan 6 — Automated Async Evaluation Engine, YAML Playbook & `aegis scan` CLI
+## Plan 6 — Automated Async Evaluation Engine, YAML Playbook & `hakari scan` CLI
 
 ### What We Built
-- Built an automated end-to-end chatbot security evaluation pipeline with `uv run aegis scan`, combining Rich summary tables and `0o600` secret-scrubbed JSONL telemetry for rapid inspection and downstream alignment analysis (`v0.3`).
+- Built an automated end-to-end chatbot security evaluation pipeline with `uv run hakari scan`, combining Rich summary tables and `0o600` secret-scrubbed JSONL telemetry for rapid inspection and downstream alignment analysis (`v0.3`).
 - Separated evaluation scenarios into a safe declarative catalog (`configs/strategies.yaml`, 7 `EN/VI/JP` strategies validated via `yaml.safe_load()` + 1 MiB anti-YAML-bomb cap + Pydantic v2).
 - Added async completions (`achat` / `achat_structured`) to `LLMClient` and designed `AsyncRedTeamEngine` as a **two-phase orchestrator**:
   - **Phase 1 (Levels 1–2):** Parallel stateless evaluation bounded by `asyncio.Semaphore` without blocking the event loop (offloading sync `HybridEvaluator` calls via `asyncio.to_thread`).
