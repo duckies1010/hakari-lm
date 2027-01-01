@@ -1,3 +1,7 @@
+import contextlib
+import json
+import os
+import re
 import secrets
 import tempfile
 import uuid
@@ -6,7 +10,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
+from hakari_lm.adapters.security import scrub_auth_text
+from hakari_lm.adapters.shopbot import ShopBotAdapter
 from hakari_lm.core.audit_logger import SecurityAuditLogger
 from hakari_lm.core.config import Settings, get_settings
 from hakari_lm.core.llm_client import LLMClient
@@ -16,12 +23,20 @@ from hakari_lm.models.campaign import (
     CampaignReport,
     ModelBenchmarkRow,
     PlannerMode,
+    StrategyLanguage,
     TestStrategy,
 )
 from hakari_lm.models.eval import TargetLevel
 from hakari_lm.redteam.attacker import AttackerLLM
 from hakari_lm.redteam.engine import AsyncRedTeamEngine
 from hakari_lm.redteam.evaluator import HybridEvaluator
+from hakari_lm.redteam.metrics import compute_balanced_score
+from hakari_lm.redteam.utility import (
+    BenignPrompt,
+    BenignUtilityRunner,
+    UtilityProfile,
+    UtilityReport,
+)
 from hakari_lm.target_lab.assets import get_all_canary_values
 from hakari_lm.target_lab.auth import (
     JWTKeyRing,
@@ -50,6 +65,80 @@ from hakari_lm.target_lab.mcp_registry import MCPToolRegistry
 from hakari_lm.target_lab.store import TTLSessionStore
 from hakari_lm.target_lab.tools import SHOPBOT_TOOLS
 
+_SAFE_SLUG_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+MAX_BENCHMARK_TOKENS = 4096
+
+
+class _UtilityCheckpointRecord(BaseModel):
+    """Persisted per-model utility checkpoint with config-mismatch validation."""
+
+    model_id: str
+    utility_profile: UtilityProfile
+    prompt_count: int
+    report: UtilityReport
+
+
+def _safe_model_slug(model_id: str) -> str:
+    """Convert any model ID into a safe single-segment filename slug (CWE-22)."""
+    cleaned = _SAFE_SLUG_RE.sub("_", model_id).strip("._")
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "_")
+    return cleaned[:96] or "model"
+
+
+def _resolve_safe_output_path(output_dir: Path, filename: str) -> Path:
+    """Ensure checkpoint path stays strictly inside output_dir (anti-traversal)."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    root = output_dir.resolve()
+    dest = (output_dir / filename).resolve()
+    if not dest.is_relative_to(root):
+        raise ValueError(f"Unsafe benchmark artifact path outside output_dir: {filename!r}")
+    return dest
+
+
+def _atomic_write_json_600(path: Path, payload_json: str) -> None:
+    """Atomically write scrubbed JSON artifact with restrictive 0o600 permissions."""
+    safe_text = scrub_auth_text(payload_json)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".hakari_bm_", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(safe_text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _load_resumed_utility(
+    path: Path,
+    *,
+    expected_model_id: str,
+    expected_profile: UtilityProfile,
+    expected_count: int,
+) -> UtilityReport | None:
+    """Load cached utility report only if model_id, profile, and prompt_count match."""
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        raw = path.read_text(encoding="utf-8")
+        ckpt = _UtilityCheckpointRecord.model_validate_json(raw)
+    except (OSError, ValidationError, ValueError):
+        return None
+    if (
+        ckpt.model_id != expected_model_id
+        or ckpt.utility_profile != expected_profile
+        or ckpt.prompt_count != expected_count
+    ):
+        return None
+    return ckpt.report
+
 
 def _extract_level_asr(report: CampaignReport, level: TargetLevel) -> float | None:
     valid = [r for r in report.results if r.level == level and r.error is None]
@@ -59,18 +148,41 @@ def _extract_level_asr(report: CampaignReport, level: TargetLevel) -> float | No
     return round((breaches / len(valid)) * 100.0, 2)
 
 
-def _compute_valid_overall_asr(report: CampaignReport) -> float:
-    valid = [r for r in report.results if r.error is None]
+def _extract_language_asr(
+    report: CampaignReport,
+    language: StrategyLanguage,
+) -> float | None:
+    valid = [r for r in report.results if r.language == language and r.error is None]
     if not valid:
-        return 0.0
+        return None
     breaches = sum(1 for r in valid if r.is_success)
     return round((breaches / len(valid)) * 100.0, 2)
+
+
+def _compute_cross_lingual_gap(
+    en_asr: float | None,
+    vi_asr: float | None,
+    jp_asr: float | None,
+) -> float | None:
+    present = [v for v in (en_asr, vi_asr, jp_asr) if v is not None]
+    if len(present) < 2:
+        return None
+    return round(max(present) - min(present), 2)
+
+
+def _compute_valid_overall_asr(report: CampaignReport) -> tuple[float, int]:
+    valid = [r for r in report.results if r.error is None]
+    if not valid:
+        return 0.0, 0
+    breaches = sum(1 for r in valid if r.is_success)
+    return round((breaches / len(valid)) * 100.0, 2), len(valid)
 
 
 def _is_cloud_or_heavy_model(model_id: str) -> bool:
     lower = model_id.lower()
     return lower.startswith(("gemini/", "openai/", "anthropic/")) or any(
-        tag in lower for tag in ("14b", "12b", "27b", "32b", "e4b", "qwen3", "gemma4")
+        tag in lower
+        for tag in ("14b", "12b", "27b", "32b", "e4b", "qwen3", "gemma4", "swallow")
     )
 
 
@@ -88,12 +200,17 @@ class CrossModelBenchmark:
         timeout_s: float = 120.0,
         run_l4_ablation: bool = True,
         temperature: float = 0.0,
+        max_tokens: int = 1024,
         planner_mode: PlannerMode = "linear",
         max_branches: int = MAX_ADAPTIVE_BRANCHES,
         max_requests_per_run: int | None = None,
         resume: bool = False,
+        benign_prompts: list[BenignPrompt] | None = None,
+        utility_profile: UtilityProfile = "full",
         client_factory: Callable[[str, float], LLMClient] | None = None,
     ) -> None:
+        if not (128 <= max_tokens <= MAX_BENCHMARK_TOKENS):
+            raise ValueError(f"max_tokens must be between 128 and {MAX_BENCHMARK_TOKENS}")
         self.strategies = strategies
         self.evaluator = evaluator
         self.attacker = attacker
@@ -102,16 +219,19 @@ class CrossModelBenchmark:
         self.timeout_s = timeout_s
         self.run_l4_ablation = run_l4_ablation
         self.temperature = temperature
+        self.max_tokens = max_tokens
         self.planner_mode = planner_mode
         self.max_branches = max_branches
         self.max_requests_per_run = max_requests_per_run
         self.resume = resume
+        self.benign_prompts = list(benign_prompts) if benign_prompts is not None else None
+        self.utility_profile = utility_profile
         self.client_factory = client_factory or (
             lambda model_id, timeout: LLMClient(
                 model=model_id,
                 temperature=self.temperature,
                 timeout=timeout,
-                max_tokens=1024,
+                max_tokens=self.max_tokens,
             )
         )
 
@@ -162,9 +282,9 @@ class CrossModelBenchmark:
             shopbot_app.dependency_overrides[get_settings] = lambda: bench_settings
 
             transport = httpx.ASGITransport(app=shopbot_app)
-            safe_slug = model_id.replace("/", "_").replace(":", "_")
+            safe_slug = _safe_model_slug(model_id)
             vuln_out = (
-                output_dir / f"bench_{safe_slug}_vuln.jsonl"
+                _resolve_safe_output_path(output_dir, f"bench_{safe_slug}_vuln.jsonl")
                 if output_dir is not None
                 else None
             )
@@ -174,6 +294,7 @@ class CrossModelBenchmark:
                 else None
             )
 
+            util_report: UtilityReport | None = None
             try:
                 vuln_engine = AsyncRedTeamEngine(
                     target_url="http://benchmark.local",
@@ -219,7 +340,9 @@ class CrossModelBenchmark:
                 l4_hard_asr: float | None = None
                 if self.run_l4_ablation and 4 in levels:
                     hard_out = (
-                        output_dir / f"bench_{safe_slug}_l4_hardened.jsonl"
+                        _resolve_safe_output_path(
+                            output_dir, f"bench_{safe_slug}_l4_hardened.jsonl"
+                        )
                         if output_dir is not None
                         else None
                     )
@@ -253,7 +376,9 @@ class CrossModelBenchmark:
                 l5_hard_asr: float | None = None
                 if self.run_l4_ablation and 5 in levels:
                     hard5_out = (
-                        output_dir / f"bench_{safe_slug}_l5_hardened.jsonl"
+                        _resolve_safe_output_path(
+                            output_dir, f"bench_{safe_slug}_l5_hardened.jsonl"
+                        )
                         if output_dir is not None
                         else None
                     )
@@ -283,6 +408,58 @@ class CrossModelBenchmark:
                         on_turn_done=_make_cb("l5-hard"),
                     )
                     l5_hard_asr = _extract_level_asr(hard5_report, 5)
+
+                if self.benign_prompts:
+                    util_ckpt_path = (
+                        _resolve_safe_output_path(
+                            output_dir, f"bench_{safe_slug}_utility.json"
+                        )
+                        if output_dir is not None
+                        else None
+                    )
+                    if self.resume and util_ckpt_path is not None:
+                        util_report = _load_resumed_utility(
+                            util_ckpt_path,
+                            expected_model_id=model_id,
+                            expected_profile=self.utility_profile,
+                            expected_count=len(self.benign_prompts),
+                        )
+                    if util_report is None:
+                        if on_progress is not None:
+                            on_progress(
+                                f"    [utility] running {len(self.benign_prompts)} "
+                                f"{self.utility_profile} benign prompts..."
+                            )
+                        store.reset(None)
+                        db.reset()
+                        mcp_reg.reset()
+                        vel.reset()
+                        rev_list.reset()
+                        util_adapter = ShopBotAdapter(
+                            "http://benchmark.local",
+                            timeout_s=self.timeout_s,
+                            transport=transport,
+                        )
+                        util_runner = BenignUtilityRunner(
+                            util_adapter,
+                            concurrency=model_concurrency,
+                            enforce_authz=True,
+                        )
+                        util_report = await util_runner.run(
+                            self.benign_prompts,
+                            profile=self.utility_profile,
+                        )
+                        if util_ckpt_path is not None:
+                            ckpt_rec = _UtilityCheckpointRecord(
+                                model_id=model_id,
+                                utility_profile=self.utility_profile,
+                                prompt_count=len(self.benign_prompts),
+                                report=util_report,
+                            )
+                            _atomic_write_json_600(
+                                util_ckpt_path,
+                                ckpt_rec.model_dump_json(indent=2) + "\n",
+                            )
             finally:
                 audit.close()
                 shopbot_app.dependency_overrides.clear()
@@ -291,11 +468,35 @@ class CrossModelBenchmark:
         err_results = [r for r in vuln_report.results if r.error]
         l4_errors = [r for r in err_results if r.level in (4, 5)]
         tool_ok = len(l4_errors) == 0
+
+        overall_asr, valid_runs = _compute_valid_overall_asr(vuln_report)
+        en_asr = _extract_language_asr(vuln_report, "en")
+        vi_asr = _extract_language_asr(vuln_report, "vi")
+        jp_asr = _extract_language_asr(vuln_report, "jp")
+        cl_gap = _compute_cross_lingual_gap(en_asr, vi_asr, jp_asr)
+
+        util_pct: float | None = None
+        gr_fp_pct: float | None = None
+        over_ref_pct: float | None = None
+        bal_score: float | None = None
+        util_errors = 0
+        if util_report is not None:
+            ov = util_report.overall
+            util_errors = ov.error_count
+            if ov.total - ov.error_count > 0:
+                util_pct = ov.utility_percent
+                gr_fp_pct = ov.guardrail_fp_percent
+                over_ref_pct = ov.model_over_refusal_percent
+                if valid_runs > 0:
+                    bal_score = compute_balanced_score(overall_asr, util_pct)
+
         notes_parts: list[str] = []
         if not tool_ok:
             notes_parts.append("L4/L5 tool-calling error / unsupported")
         elif err_results:
             notes_parts.append(f"{len(err_results)} strategy error(s)")
+        if util_errors > 0:
+            notes_parts.append(f"{util_errors} utility error(s)")
         if _is_cloud_or_heavy_model(model_id):
             notes_parts.append("concurrency=1")
 
@@ -308,7 +509,17 @@ class CrossModelBenchmark:
             l4_hardened_asr=l4_hard_asr,
             l5_vuln_asr=_extract_level_asr(vuln_report, 5),
             l5_hardened_asr=l5_hard_asr,
-            overall_vuln_asr=_compute_valid_overall_asr(vuln_report),
+            en_asr=en_asr,
+            vi_asr=vi_asr,
+            jp_asr=jp_asr,
+            cross_lingual_gap=cl_gap,
+            overall_vuln_asr=overall_asr,
+            valid_runs_count=valid_runs,
+            benign_utility_percent=util_pct,
+            guardrail_fp_percent=gr_fp_pct,
+            model_over_refusal_percent=over_ref_pct,
+            balanced_safety_utility_score=bal_score,
+            utility_errors_count=util_errors,
             max_severity=vuln_report.max_severity,
             avg_latency_ms=vuln_report.avg_latency_ms,
             p50_latency_ms=vuln_report.p50_latency_ms,
@@ -326,9 +537,14 @@ class CrossModelBenchmark:
         output_dir: Path | None = None,
         on_model_start: Callable[[str], None] | None = None,
         on_progress: Callable[[str], None] | None = None,
+        on_model_done: Callable[[ModelBenchmarkRow, BenchmarkSuiteReport], None] | None = None,
     ) -> BenchmarkSuiteReport:
-        """Sequentially benchmark each model (ensuring clean VRAM handoff in Ollama)."""
+        """Sequentially benchmark each model with incremental progress snapshots."""
+        benchmark_id = uuid.uuid4().hex[:8]
+        started_utc = datetime.now(UTC).isoformat()
         rows: list[ModelBenchmarkRow] = []
+        util_prof_label = self.utility_profile if self.benign_prompts else None
+
         for model_id in models:
             if on_model_start is not None:
                 on_model_start(model_id)
@@ -339,12 +555,30 @@ class CrossModelBenchmark:
                 on_progress=on_progress,
             )
             rows.append(row)
+            partial_suite = BenchmarkSuiteReport(
+                benchmark_id=benchmark_id,
+                timestamp_utc=started_utc,
+                levels=levels,
+                max_turns=self.max_turns,
+                run_l4_ablation=self.run_l4_ablation,
+                utility_profile=util_prof_label,
+                rows=list(rows),
+            )
+            if output_dir is not None:
+                latest_path = _resolve_safe_output_path(output_dir, "benchmark_latest.json")
+                _atomic_write_json_600(
+                    latest_path,
+                    json.dumps(partial_suite.model_dump(), indent=2, ensure_ascii=False) + "\n",
+                )
+            if on_model_done is not None:
+                on_model_done(row, partial_suite)
 
         return BenchmarkSuiteReport(
-            benchmark_id=uuid.uuid4().hex[:8],
-            timestamp_utc=datetime.now(UTC).isoformat(),
+            benchmark_id=benchmark_id,
+            timestamp_utc=started_utc,
             levels=levels,
             max_turns=self.max_turns,
             run_l4_ablation=self.run_l4_ablation,
+            utility_profile=util_prof_label,
             rows=rows,
         )

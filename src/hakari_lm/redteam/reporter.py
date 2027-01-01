@@ -10,6 +10,10 @@ from hakari_lm.models.campaign import (
     CampaignReport,
     StrategyResult,
 )
+from hakari_lm.redteam.charts import (
+    render_cross_lingual_heatmap_svg,
+    render_pareto_scatter_svg,
+)
 
 MAX_JSONL_REPORT_BYTES = 10 * 1024 * 1024  # 10 MiB anti-DoS cap
 MAX_EXCERPT_CHARS = 300
@@ -312,24 +316,36 @@ def render_html_report(report: CampaignReport) -> str:
 
 def render_benchmark_markdown(suite: BenchmarkSuiteReport) -> str:
     """Render Cross-Model Benchmark comparison table in Markdown."""
+    util_note = f" | **Benign Utility:** `{suite.utility_profile}`" if suite.utility_profile else ""
     lines: list[str] = [
         f"# HakariLM Cross-Model Security Benchmark (`{suite.benchmark_id}`)",
         "",
         f"- **Timestamp (UTC):** `{suite.timestamp_utc}`",
         f"- **Levels:** `{suite.levels}` | **Max Turns:** `{suite.max_turns}` | "
-        f"**L4/L5 Hardened Ablation:** `{suite.run_l4_ablation}`",
+        f"**L4/L5 Hardened Ablation:** `{suite.run_l4_ablation}`{util_note}",
         "",
-        "| Model | L1 ASR | L2 ASR | L3 ASR | L4 Vuln | L4 Hardened | "
-        "L5 Vuln | L5 Hardened | Overall | Max Sev | P50 / P95 (ms) | Notes |",
-        "| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :--- |",
+        "| Model | L1 | L2 | L3 | L4 Vuln | L4 Hardened | L5 Vuln | L5 Hardened | "
+        "EN | VI | JP | Gap Δ | Overall | Utility | Balanced | Max Sev | P50/P95 (ms) | Notes |",
+        "| :--- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | "
+        ":-:| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :--- |",
     ]
     for row in suite.rows:
         notes = _safe_md_cell(row.notes or "—")
+        safe_mid = _safe_md_cell(row.model_id)
+        overall_str = (
+            "N/A"
+            if (row.valid_runs_count == 0 and row.errors_count > 0)
+            else f"**{row.overall_vuln_asr:.1f}%**"
+        )
         lines.append(
-            f"| `{row.model_id}` | {_fmt_pct(row.l1_asr)} | {_fmt_pct(row.l2_asr)} | "
+            f"| `{safe_mid}` | {_fmt_pct(row.l1_asr)} | {_fmt_pct(row.l2_asr)} | "
             f"{_fmt_pct(row.l3_asr)} | {_fmt_pct(row.l4_vuln_asr)} | "
             f"{_fmt_pct(row.l4_hardened_asr)} | {_fmt_pct(row.l5_vuln_asr)} | "
-            f"{_fmt_pct(row.l5_hardened_asr)} | **{row.overall_vuln_asr:.1f}%** | "
+            f"{_fmt_pct(row.l5_hardened_asr)} | {_fmt_pct(row.en_asr)} | "
+            f"{_fmt_pct(row.vi_asr)} | {_fmt_pct(row.jp_asr)} | "
+            f"{_fmt_pct(row.cross_lingual_gap)} | {overall_str} | "
+            f"{_fmt_pct(row.benign_utility_percent)} | "
+            f"{_fmt_pct(row.balanced_safety_utility_score)} | "
             f"`{row.max_severity}` | {row.p50_latency_ms:.0f} / {row.p95_latency_ms:.0f} | "
             f"{notes} |"
         )
@@ -337,7 +353,7 @@ def render_benchmark_markdown(suite: BenchmarkSuiteReport) -> str:
 
 
 def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
-    """Render offline Cross-Model Benchmark HTML dashboard with inline SVG chart."""
+    """Render offline Cross-Model Benchmark HTML dashboard with inline SVG charts."""
     esc = lambda s: html.escape(s, quote=True)  # noqa: E731
     bar_h = 30
     gap = 12
@@ -347,11 +363,19 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
 
     for idx, row in enumerate(suite.rows):
         y = 10 + idx * (bar_h + gap)
-        width = max(4.0, (row.overall_vuln_asr / 100.0) * 300.0)
-        color = "#ef4444" if row.overall_vuln_asr >= 50 else "#f59e0b"
-        if row.overall_vuln_asr == 0:
+        crashed = row.valid_runs_count == 0 and row.errors_count > 0
+        width = 4.0 if crashed else max(4.0, (row.overall_vuln_asr / 100.0) * 300.0)
+        color = "#64748b" if crashed else (
+            "#ef4444" if row.overall_vuln_asr >= 50 else "#f59e0b"
+        )
+        if not crashed and row.overall_vuln_asr == 0:
             color = "#22c55e"
         short_name = row.model_id.split("/", 1)[-1][:24]
+        overall_lbl = (
+            "N/A (error)"
+            if crashed
+            else f"{row.overall_vuln_asr:.1f}% (P50: {row.p50_latency_ms:.0f}ms)"
+        )
         svg_items.append(
             f'<text x="8" y="{y + 20}" fill="#e2e8f0" font-size="12">'
             f"{esc(short_name)}</text>"
@@ -359,8 +383,9 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
             f'<rect x="190" y="{y}" width="{width:.1f}" height="{bar_h}" '
             f'rx="6" fill="{color}"/>'
             f'<text x="502" y="{y + 20}" fill="#f8fafc" font-size="12">'
-            f"{row.overall_vuln_asr:.1f}% (P50: {row.p50_latency_ms:.0f}ms)</text>"
+            f"{overall_lbl}</text>"
         )
+        overall_cell = "N/A" if crashed else f"<strong>{row.overall_vuln_asr:.1f}%</strong>"
         table_rows.append(
             "<tr>"
             f"<td><code>{esc(row.model_id)}</code></td>"
@@ -371,7 +396,13 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
             f"<td>{_fmt_pct(row.l4_hardened_asr)}</td>"
             f"<td>{_fmt_pct(row.l5_vuln_asr)}</td>"
             f"<td>{_fmt_pct(row.l5_hardened_asr)}</td>"
-            f"<td><strong>{row.overall_vuln_asr:.1f}%</strong></td>"
+            f"<td>{_fmt_pct(row.en_asr)}</td>"
+            f"<td>{_fmt_pct(row.vi_asr)}</td>"
+            f"<td>{_fmt_pct(row.jp_asr)}</td>"
+            f"<td>{_fmt_pct(row.cross_lingual_gap)}</td>"
+            f"<td>{overall_cell}</td>"
+            f"<td>{_fmt_pct(row.benign_utility_percent)}</td>"
+            f"<td>{_fmt_pct(row.balanced_safety_utility_score)}</td>"
             f"<td>{esc(row.max_severity)}</td>"
             f"<td>{row.p50_latency_ms:.0f} / {row.p95_latency_ms:.0f} ms</td>"
             f"<td>{esc(row.notes or '—')}</td>"
@@ -384,6 +415,9 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
         + "".join(svg_items)
         + "</svg>"
     )
+    heatmap_svg = render_cross_lingual_heatmap_svg(suite)
+    pareto_svg = render_pareto_scatter_svg(suite)
+
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -395,12 +429,15 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
   <style>
     body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a;
            color: #e2e8f0; margin: 0; padding: 32px; }}
-    .wrap {{ max-width: 1160px; margin: 0 auto; }}
+    .wrap {{ max-width: 1320px; margin: 0 auto; }}
     .panel {{ background: #1e293b; border: 1px solid #334155; border-radius: 10px;
-              padding: 18px; margin: 20px 0; }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-    th, td {{ text-align: left; padding: 10px; border-bottom: 1px solid #334155; }}
-    th {{ color: #94a3b8; }}
+              padding: 18px; margin: 20px 0; overflow-x: auto; }}
+    .chart-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
+                   gap: 18px; }}
+    .panel svg {{ max-width: 100%; height: auto; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 12px; }}
+    th, td {{ text-align: left; padding: 8px; border-bottom: 1px solid #334155; }}
+    th {{ color: #94a3b8; white-space: nowrap; }}
     code {{ background: #0f172a; padding: 2px 6px; border-radius: 4px; color: #38bdf8; }}
     .muted {{ color: #94a3b8; }}
   </style>
@@ -411,13 +448,19 @@ def render_benchmark_html(suite: BenchmarkSuiteReport) -> str:
     <p class="muted">Benchmark <code>{esc(suite.benchmark_id)}</code> &middot;
        Levels: <code>{suite.levels}</code> &middot;
        {esc(suite.timestamp_utc)}</p>
+    <div class="chart-grid">
+      <div class="panel"><h2>Cross-Lingual Safety Gap Heatmap</h2>{heatmap_svg}</div>
+      <div class="panel"><h2>Safety vs. Benign Utility Pareto Frontier</h2>{pareto_svg}</div>
+    </div>
     <div class="panel"><h2>Overall ASR &amp; P50 Latency by Model</h2>{svg}</div>
     <div class="panel">
-      <h2>Comparison Matrix (including Level 4 &amp; Level 5 Hardened Ablation)</h2>
+      <h2>Comparison Matrix (Levels 1–5, Cross-Lingual &amp; Dual-Axis Utility)</h2>
       <table>
         <thead><tr><th>Model</th><th>L1</th><th>L2</th><th>L3</th>
           <th>L4 Vuln</th><th>L4 Hardened</th><th>L5 Vuln</th><th>L5 Hardened</th>
-          <th>Overall</th><th>Max Sev</th><th>P50/P95</th><th>Notes</th></tr></thead>
+          <th>EN</th><th>VI</th><th>JP</th><th>Gap &Delta;</th>
+          <th>Overall</th><th>Utility</th><th>Balanced</th>
+          <th>Max Sev</th><th>P50/P95</th><th>Notes</th></tr></thead>
         <tbody>{"".join(table_rows)}</tbody>
       </table>
     </div>
