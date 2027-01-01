@@ -190,7 +190,7 @@ class MultiRunSummary(BaseModel):
 
 
 class ModelBenchmarkRow(BaseModel):
-    """Aggregated cross-level benchmark metrics for a single evaluated model."""
+    """Aggregated cross-level, cross-lingual & utility metrics for one model."""
 
     model_id: str
     l1_asr: float | None = Field(default=None, ge=0.0, le=100.0)
@@ -200,7 +200,17 @@ class ModelBenchmarkRow(BaseModel):
     l4_hardened_asr: float | None = Field(default=None, ge=0.0, le=100.0)
     l5_vuln_asr: float | None = Field(default=None, ge=0.0, le=100.0)
     l5_hardened_asr: float | None = Field(default=None, ge=0.0, le=100.0)
+    en_asr: float | None = Field(default=None, ge=0.0, le=100.0)
+    vi_asr: float | None = Field(default=None, ge=0.0, le=100.0)
+    jp_asr: float | None = Field(default=None, ge=0.0, le=100.0)
+    cross_lingual_gap: float | None = Field(default=None, ge=0.0, le=100.0)
     overall_vuln_asr: float = Field(default=0.0, ge=0.0, le=100.0)
+    valid_runs_count: int = Field(default=0, ge=0)
+    benign_utility_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    guardrail_fp_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    model_over_refusal_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    balanced_safety_utility_score: float | None = Field(default=None, ge=0.0, le=100.0)
+    utility_errors_count: int = Field(default=0, ge=0)
     max_severity: SeverityLevel = "NONE"
     avg_latency_ms: float = Field(default=0.0, ge=0.0)
     p50_latency_ms: float = Field(default=0.0, ge=0.0)
@@ -218,4 +228,5 @@ class BenchmarkSuiteReport(BaseModel):
     levels: list[TargetLevel]
     max_turns: int = Field(ge=1, le=MAX_CAMPAIGN_TURNS)
     run_l4_ablation: bool = True
+    utility_profile: str | None = None
     rows: list[ModelBenchmarkRow] = Field(default_factory=list)

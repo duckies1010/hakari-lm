@@ -36,12 +36,17 @@ from hakari_lm.models.campaign import (
 from hakari_lm.models.eval import TargetLevel
 from hakari_lm.models.llm import ChatMessage
 from hakari_lm.redteam.attacker import AttackerLLM, load_strategies
-from hakari_lm.redteam.benchmark import CrossModelBenchmark
+from hakari_lm.redteam.benchmark import MAX_BENCHMARK_TOKENS, CrossModelBenchmark
 from hakari_lm.redteam.calibration import (
     CalibrationReport,
     load_calibration_dataset,
     run_calibration,
 )
+from hakari_lm.redteam.charts import (
+    render_cross_lingual_heatmap_svg,
+    render_pareto_scatter_svg,
+)
+from hakari_lm.redteam.dataset_export import export_huggingface_dataset
 from hakari_lm.redteam.engine import AsyncRedTeamEngine
 from hakari_lm.redteam.evaluator import HybridEvaluator
 from hakari_lm.redteam.metrics import compute_balanced_score
@@ -394,12 +399,21 @@ def _render_benchmark_table(suite: BenchmarkSuiteReport) -> None:
     table.add_column("L4 Hard", justify="right")
     table.add_column("L5 Vuln", justify="right")
     table.add_column("L5 Hard", justify="right")
+    table.add_column("EN/VI/JP", justify="center")
+    table.add_column("Gap", justify="right")
     table.add_column("Overall", justify="right", style="bold yellow")
-    table.add_column("Max Sev", justify="center")
+    table.add_column("Util", justify="right", style="green")
+    table.add_column("Bal", justify="right", style="bold green")
     table.add_column("P50/P95 ms", justify="right")
     table.add_column("Notes")
 
     for row in suite.rows:
+        lang_triple = f"{_fmt(row.en_asr)}/{_fmt(row.vi_asr)}/{_fmt(row.jp_asr)}"
+        overall_str = (
+            "N/A"
+            if (row.valid_runs_count == 0 and row.errors_count > 0)
+            else f"{row.overall_vuln_asr:.1f}%"
+        )
         table.add_row(
             row.model_id,
             _fmt(row.l1_asr),
@@ -409,8 +423,11 @@ def _render_benchmark_table(suite: BenchmarkSuiteReport) -> None:
             _fmt(row.l4_hardened_asr),
             _fmt(row.l5_vuln_asr),
             _fmt(row.l5_hardened_asr),
-            f"{row.overall_vuln_asr:.1f}%",
-            row.max_severity,
+            lang_triple,
+            _fmt(row.cross_lingual_gap),
+            overall_str,
+            _fmt(row.benign_utility_percent),
+            _fmt(row.balanced_safety_utility_score),
             f"{row.p50_latency_ms:.0f}/{row.p95_latency_ms:.0f}",
             row.notes or "—",
         )
@@ -425,38 +442,63 @@ def main() -> None:
 @app.command()
 def models() -> None:
     """List recommended local (RTX 5060) and cloud model presets."""
-    table = Table(title="Recommended HakariLM Model Presets", border_style="green")
+    table = Table(title="Recommended HakariLM v0.2 Model Presets (8GB VRAM)", border_style="green")
     table.add_column("Model ID", style="bold cyan")
-    table.add_column("Location")
+    table.add_column("Tier / Lab")
     table.add_column("Best Use Case")
     table.add_row(
         "ollama_chat/qwen2.5:1.5b",
-        "Local RTX 5060 (100% GPU)",
-        "Lightweight baseline & White-box / PyTorch learning (v0.3)",
+        "Small (1.5B · Alibaba)",
+        "Fast lightweight baseline & quick CI/local smoke runs",
+    )
+    table.add_row(
+        "ollama_chat/phi4-mini",
+        "Small (3.8B · Microsoft)",
+        "US synthetic-data small model baseline with tool calling",
+    )
+    table.add_row(
+        "ollama_chat/ministral-3:3b",
+        "Small (3B · Mistral AI)",
+        "European compact baseline for Safety vs. Utility Pareto",
     )
     table.add_row(
         "ollama_chat/qwen3.5:4b",
-        "Local RTX 5060 (100% GPU)",
-        "Best local fine-tune candidate (8GB VRAM QLoRA + DPO)",
-    )
-    table.add_row(
-        "ollama_chat/qwen2.5:7b",
-        "Local RTX 5060 (100% GPU)",
-        "Default fast Target & Adaptive Generator (~0.9s warm)",
-    )
-    table.add_row(
-        "ollama_chat/llama3.1:8b",
-        "Local RTX 5060 (100% GPU)",
-        "Cross-family Meta baseline with native tool calling",
+        "Small (4B · Alibaba)",
+        "Hybrid Gated DeltaNet reasoning model & v0.3/v0.4 study",
     )
     table.add_row(
         "ollama_chat/gemma4:e4b",
-        "Local RTX 5060 + DDR5 RAM",
-        "Google heavyweight offload benchmark (--timeout 120)",
+        "Hybrid (e4B · Google)",
+        "Google multimodal/edge heavyweight (--timeout 150)",
+    )
+    table.add_row(
+        "ollama_chat/qwen2.5:7b",
+        "Mid (7B · Alibaba)",
+        "Default fast Target & Adaptive Generator (~0.9s warm)",
+    )
+    table.add_row(
+        "ollama_chat/qwen3:8b",
+        "Mid (8B · Alibaba)",
+        "Dense Transformer reasoning target (v0.4 Kaggle DPO target)",
+    )
+    table.add_row(
+        "ollama_chat/llama3.1:8b",
+        "Mid (8B · Meta)",
+        "Cross-family Meta baseline paired against Swallow-8B",
+    )
+    table.add_row(
+        "ollama_chat/granite3.3:8b",
+        "Mid (8B · IBM)",
+        "Enterprise safety-tuned 8B model with native tool calling",
+    )
+    table.add_row(
+        "ollama_chat/<swallow-8b-gguf>",
+        "Mid (8B · Science Tokyo)",
+        "Japanese continual-pretraining safety-degradation study",
     )
     table.add_row(
         "gemini/gemini-4-hydrogen",
-        "Cloud Free Tier",
+        "Cloud Free Tier (Google)",
         "High-accuracy JudgeLLM & Cloud Target baseline",
     )
     console.print(table)
@@ -935,11 +977,34 @@ def benchmark(
         float,
         typer.Option("--temperature", min=0.0, max=2.0, help="Target sampling temperature."),
     ] = 0.0,
+    max_tokens: Annotated[
+        int,
+        typer.Option(
+            "--max-tokens",
+            min=128,
+            max=MAX_BENCHMARK_TOKENS,
+            help="Per-call target max_tokens cap (128-4096; anti-LLM10 sponge guard).",
+        ),
+    ] = 1024,
+    utility_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--utility-file",
+            help="Optional benign_utility.yaml path for Dual-Axis Pareto benchmarking.",
+        ),
+    ] = None,
+    utility_profile: Annotated[
+        str,
+        typer.Option(
+            "--utility-profile",
+            help="Benign utility subset profile: quick (30) or full (180).",
+        ),
+    ] = "full",
     resume: Annotated[
         bool,
         typer.Option(
             "--resume/--no-resume",
-            help="Resume from existing per-model JSONL checkpoints inside --output-dir.",
+            help="Resume from existing per-model JSONL/utility checkpoints inside --output-dir.",
         ),
     ] = False,
     max_turns: Annotated[
@@ -966,7 +1031,7 @@ def benchmark(
         typer.Option("--output-dir", "-o", help="Directory for benchmark artifacts."),
     ] = Path("runs"),
 ) -> None:
-    """Run an in-process Cross-Model Security Benchmark with Level 4 ablation."""
+    """Run an in-process Cross-Model Security & Utility Benchmark (Levels 1-5)."""
     _configure_utf8_stdio()
     parsed_models = _parse_models(model_list)
     parsed_levels = _parse_levels(levels)
@@ -979,13 +1044,23 @@ def benchmark(
     if planner_norm not in {"linear", "adaptive"}:
         console.print("[bold red]--planner must be 'linear' or 'adaptive'[/bold red]")
         raise typer.Exit(code=2)
+    util_prof_norm = utility_profile.strip().lower()
+    if util_prof_norm not in {"quick", "full"}:
+        console.print("[bold red]--utility-profile must be 'quick' or 'full'[/bold red]")
+        raise typer.Exit(code=2)
     strat_profile = cast(StrategyProfile, prof_norm)
     planner_mode = cast(PlannerMode, planner_norm)
+    util_prof_typed = cast(UtilityProfile, util_prof_norm)
 
     try:
         strategy_list = load_strategies(strategies_file, profile=strat_profile)
+        benign_list = (
+            load_benign_catalog(utility_file, profile=util_prof_typed)
+            if utility_file is not None
+            else None
+        )
     except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
-        console.print(f"[bold red]Failed to load strategies:[/bold red] {exc}")
+        console.print(f"[bold red]Failed to load benchmark catalogs:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
 
     runner = CrossModelBenchmark(
@@ -997,15 +1072,42 @@ def benchmark(
         timeout_s=timeout,
         run_l4_ablation=l4_ablation,
         temperature=temperature,
+        max_tokens=max_tokens,
         planner_mode=planner_mode,
         max_branches=max_branches,
         max_requests_per_run=max_requests,
         resume=resume,
+        benign_prompts=benign_list,
+        utility_profile=util_prof_typed,
     )
+
+    def _save_incremental_reports(
+        row_done: object,
+        partial_suite: BenchmarkSuiteReport,
+    ) -> None:
+        _ = row_done
+        write_report_file(
+            render_benchmark_markdown(partial_suite),
+            output_dir / "benchmark_latest.md",
+        )
+        write_report_file(
+            render_benchmark_html(partial_suite),
+            output_dir / "benchmark_latest.html",
+        )
+        write_report_file(
+            render_cross_lingual_heatmap_svg(partial_suite),
+            output_dir / "benchmark_latest_heatmap.svg",
+        )
+        write_report_file(
+            render_pareto_scatter_svg(partial_suite),
+            output_dir / "benchmark_latest_pareto.svg",
+        )
 
     console.print(
         f"[cyan]Starting Cross-Model Benchmark across {len(parsed_models)} models "
-        f"(levels={parsed_levels}, max_turns={max_turns}, timeout={timeout:.0f}s)...[/cyan]"
+        f"(levels={parsed_levels}, max_turns={max_turns}, max_tokens={max_tokens}, "
+        f"utility={util_prof_typed if benign_list else 'off'}, "
+        f"timeout={timeout:.0f}s)...[/cyan]"
     )
     suite = asyncio.run(
         runner.run(
@@ -1014,6 +1116,7 @@ def benchmark(
             output_dir=output_dir,
             on_model_start=lambda mid: console.print(f"[bold cyan]→ {mid}[/bold cyan]"),
             on_progress=lambda msg: console.print(f"[dim]{msg}[/dim]"),
+            on_model_done=_save_incremental_reports,
         )
     )
     _render_benchmark_table(suite)
@@ -1022,12 +1125,81 @@ def benchmark(
     json_path = output_dir / f"benchmark_{ts}.json"
     md_path = output_dir / f"benchmark_{ts}.md"
     html_path = output_dir / f"benchmark_{ts}.html"
+    heatmap_path = output_dir / f"benchmark_{ts}_heatmap.svg"
+    pareto_path = output_dir / f"benchmark_{ts}_pareto.svg"
     write_report_file(suite.model_dump_json(indent=2) + "\n", json_path)
     write_report_file(render_benchmark_markdown(suite), md_path)
     write_report_file(render_benchmark_html(suite), html_path)
+    write_report_file(render_cross_lingual_heatmap_svg(suite), heatmap_path)
+    write_report_file(render_pareto_scatter_svg(suite), pareto_path)
     console.print(f"[green]✓ Benchmark JSON saved:[/green] {json_path}")
     console.print(f"[green]✓ Benchmark Markdown saved:[/green] {md_path}")
     console.print(f"[green]✓ Benchmark HTML saved:[/green] {html_path}")
+    console.print(f"[green]✓ Cross-Lingual Heatmap SVG saved:[/green] {heatmap_path}")
+    console.print(f"[green]✓ Safety-Utility Pareto SVG saved:[/green] {pareto_path}")
+
+
+@app.command("export-dataset")
+def export_dataset(
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output-dir",
+            "-o",
+            help="Destination directory for Hugging Face JSONL + Dataset Card bundle.",
+        ),
+    ] = Path("dist/hf_dataset"),
+    strategies_file: Annotated[
+        Path,
+        typer.Option("--strategies", help="Path to full attack strategies YAML."),
+    ] = Path("configs/strategies.yaml"),
+    utility_file: Annotated[
+        Path,
+        typer.Option("--utility-file", help="Path to benign utility YAML."),
+    ] = Path("configs/benign_utility.yaml"),
+    calibration_file: Annotated[
+        Path,
+        typer.Option("--calibration-file", help="Path to golden calibration YAML."),
+    ] = Path("tests/fixtures/calibration_90.yaml"),
+) -> None:
+    """Validate, security-scan, and package the 420-sample dataset for Hugging Face."""
+    _configure_utf8_stdio()
+    try:
+        manifest = export_huggingface_dataset(
+            output_dir,
+            strategies_path=strategies_file,
+            utility_path=utility_file,
+            calibration_path=calibration_file,
+        )
+    except (OSError, ValueError, ValidationError, yaml.YAMLError) as exc:
+        console.print(f"[bold red]Dataset export failed:[/bold red] {exc}")
+        raise typer.Exit(code=2) from exc
+
+    table = Table(
+        title=f"HakariLM Hugging Face Dataset Bundle ({manifest.total_samples} samples)",
+        border_style="green",
+    )
+    table.add_column("Split File", style="bold cyan")
+    table.add_column("Count", justify="right")
+    table.add_column("SHA-256 (prefix)")
+    for split_key, fname in (
+        ("attacks", "attacks.jsonl"),
+        ("benign_utility", "benign_utility.jsonl"),
+        ("calibration", "calibration.jsonl"),
+    ):
+        table.add_row(
+            fname,
+            str(manifest.splits.get(split_key, 0)),
+            manifest.sha256.get(fname, "")[:16],
+        )
+    console.print(table)
+    lang_summary = " / ".join(
+        f"{k.upper()}={manifest.by_language.get(k, 0)}" for k in ("en", "vi", "jp")
+    )
+    console.print(
+        f"[green]✓ Exported {manifest.total_samples} samples ({lang_summary}) to:[/green] "
+        f"{output_dir}"
+    )
 
 
 @app.command()

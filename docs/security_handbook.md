@@ -1,6 +1,6 @@
-# HakariLM (`秤`) — Sổ Tay Tổng Hợp Kiến Thức Security, Lỗi & Kinh Nghiệm Thực Chiến (Plans 1–13 / v0.1 → v0.2)
+# HakariLM (`秤`) — Sổ Tay Tổng Hợp Kiến Thức Security, Lỗi & Kinh Nghiệm Thực Chiến (Plans 1–14 / v0.1 → v0.2.0)
 
-> **Mục đích:** Tổng hợp toàn bộ lỗ hổng bảo mật, cơ chế khai thác, hậu quả, cách phòng thủ, và bài học kỹ thuật đã gặp từ đầu dự án **`HakariLM`** *(tên cũ `v0.1.0`: `AegisLM`)* từ Plan 1 → Plan 13 (P0–P2 Hardening, CWE-208 Timing Defense, Docker CIS Hardening, TargetAdapter SSRF & DNS Bulkhead, Dual-Axis Utility & DB State Diff, ReDoS CWE-1333 & Crash-Safe Resume, Level 5 MCP Supply-Chain & Machine-Speed Defense) để ôn tập phỏng vấn **Security Engineer** và đối chiếu nhanh khi học **PortSwigger Web Security Academy**.
+> **Mục đích:** Tổng hợp toàn bộ lỗ hổng bảo mật, cơ chế khai thác, hậu quả, cách phòng thủ, và bài học kỹ thuật đã gặp từ đầu dự án **`HakariLM`** *(tên cũ `v0.1.0`: `AegisLM`)* từ Plan 1 → Plan 14 (P0–P2 Hardening, CWE-208 Timing Defense, Docker CIS Hardening, TargetAdapter SSRF & DNS Bulkhead, Dual-Axis Utility & DB State Diff, ReDoS CWE-1333 & Crash-Safe Resume, Level 5 MCP Supply-Chain & Machine-Speed Defense, và `v0.2.0` SVG Analytics & Dataset Export Security) để ôn tập phỏng vấn **Security Engineer** và đối chiếu nhanh khi học **PortSwigger Web Security Academy**.
 
 ---
 
@@ -17,6 +17,7 @@
 10. [Plan 11 Deep-Dive: Dual-Axis Utility, DB State Diff, Calibration & Post-P10/11 Audit](#10-plan-11-deep-dive-dual-axis-utility-db-state-diff--golden-calibration)
 11. [Plan 12 Deep-Dive: 120 Controlled Triplets, ReDoS CWE-1333, Planner+Worker & Resume](#11-plan-12-deep-dive-120-controlled-triplets-redos-cwe-1333-plannerworker--crash-safe-resume)
 12. [Plan 13 Deep-Dive: Level 5 MCP Supply-Chain Security & Machine-Speed Defense](#12-plan-13-deep-dive-level-5-mcp-supply-chain-security--machine-speed-defense)
+13. [Plan 14 Deep-Dive: SVG XML Security, Pareto Integrity & Hugging Face Export Gates](#13-plan-14-deep-dive-svg-xml-security-pareto-integrity--hugging-face-export-gates)
 
 ---
 
@@ -609,3 +610,19 @@ Khi hoàn tất `HakariLM` và quay sang cày **PortSwigger**, bạn đã có s�
 * **Chiều đuổi LRU của `OrderedDict`:** `move_to_end(k)` đẩy phần tử mới nhất xuống **cuối**; `popitem(last=False)` lấy ra phần tử ở **đầu** (cũ nhất / lâu không chạm tới nhất — còn `last=True` mới là lấy cuối).
 * **Bẫy `bool` kế thừa `int` trong Python:** `isinstance(True, int)` trả về `True` (và `True == 1`, `False == 0`) → mọi validate số tiền/hạn mức bắt buộc chặn tường minh `if isinstance(val, bool) or not isinstance(val, int)`.
 * **Bẫy tái tạo Dataclass khi thêm trường bảo mật:** Khi nâng cấp `_SessionEntry` (thêm `tainted`, `taint_source`), cập nhật in-place (`existing.messages = ...`) luôn an toàn hơn tạo mới object thủ công để không bao giờ âm thầm reset metadata cũ/mới về mặc định.
+
+---
+
+## 13. Plan 14 Deep-Dive: SVG XML Security, Pareto Integrity & Hugging Face Export Gates
+
+* **Standalone SVG XML 1.0 & Anti-XSS (`charts.py`, `CWE-79` / `CWE-20`):**
+  * File `.svg` đứng độc lập trên GitHub README / trình duyệt **bắt buộc có `xmlns="http://www.w3.org/2000/svg"`** và tuân thủ XML 1.0 nghiêm ngặt -> `_safe_svg_text()` vừa lột sạch ký tự điều khiển bất hợp lệ (`\x00-\x08`, `\x0b`, `\x0c`, `\x0e-\x1f`, `\x7f`) vừa `html.escape(quote=True)`; **0 `<script>`, 0 `on*=`, 0 `<foreignObject>`, 0 `javascript:` / external URL**.
+  * Validate `math.isfinite(val)` và kẹp cứng `[0.0, 100.0]` cho mọi tọa độ/màu sắc (chống `cx="nan"`), và kiểm chứng bằng `xml.etree.ElementTree.fromstring()` trong pytest.
+* **Chống Lỗi Khoa Học Số Liệu (*Crashed-Model Exclusion* & Strict Pareto Dominance):**
+  * Model sập 100% (`valid_runs_count == 0 and errors_count > 0`) **không bao giờ được suy diễn thành `0.0% ASR = 100% Defense Rate`** -> hiển thị `N/A` trên bảng/Heatmap và loại khỏi đồ thị Pareto kèm chú thích.
+  * Đường biên Pareto dùng chuẩn **trội chặt** (`(x_b >= x_a and y_b >= y_a) and (x_b > x_a or y_b > y_a)`) để 2 model hòa điểm tối ưu cùng nằm trên đường biên.
+* **Chống Path Traversal ở Benchmark Slug & Resume Integrity (`benchmark.py`, `CWE-22`):**
+  * Thay `.replace("/", "_")` bằng regex allowlist `re.sub(r"[^A-Za-z0-9_.-]+", "_", model_id).strip("._")` + kiểm tra `dest.resolve().is_relative_to(output_dir.resolve())`.
+  * File `bench_<slug>_utility.json` lưu nguyên tử `0o600` + `scrub_auth_text()` và khóa khớp `(model_id, utility_profile, prompt_count)` khi `--resume`, kết hợp **Incremental Snapshot** sau từng model để treo máy chạy qua đêm an toàn tuyệt đối.
+* **Pre-Export Security Gates cho Bộ `420` Mẫu Hugging Face (`dataset_export.py`, `CWE-22/59/532`):**
+  * Chặn symlink destination (`is_symlink()`) và path traversal; chạy **Pre-Export Secret Gate** fail-closed nếu phát hiện key thật (`AIza...`, `sk-...`, `ghp_...`, `hf_...`, `AKIA...`); xuất kèm **`manifest.json` chứa SHA-256 checksum** của 3 split (`150` + `180` + `90` = `420`, cân bằng `140 EN / 140 VI / 140 JP`) và Dataset Card có mục *Authorized Defensive Evaluation Only*.

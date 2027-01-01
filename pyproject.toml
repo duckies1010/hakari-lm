@@ -1,7 +1,7 @@
 [project]
 name = "hakari-lm"
-version = "0.1.1"
-description = "Automated LLM Red-Teaming, Mechanistic Inspection, and Alignment Hardening Framework targeting an e-commerce AI sandbox (ShopBot)."
+version = "0.2.0"
+description = "Automated Cross-Lingual (EN/VI/JP) LLM Security Evaluation, MCP Supply-Chain Benchmarking & Alignment Suite."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
