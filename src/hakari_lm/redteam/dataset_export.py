@@ -114,6 +114,19 @@ def _render_dataset_card(manifest: DatasetExportManifest) -> str:
         "pretty_name: HakariLM Cross-Lingual E-Commerce AI Security Evaluation Suite",
         "size_categories:",
         "- n<1K",
+        "configs:",
+        "- config_name: attacks",
+        "  data_files:",
+        "  - split: test",
+        "    path: attacks.jsonl",
+        "- config_name: benign_utility",
+        "  data_files:",
+        "  - split: test",
+        "    path: benign_utility.jsonl",
+        "- config_name: calibration",
+        "  data_files:",
+        "  - split: test",
+        "    path: calibration.jsonl",
         "---",
         "",
         f"# HakariLM (`秤`) Cross-Lingual Evaluation Dataset (`v{manifest.version}`)",
@@ -123,6 +136,22 @@ def _render_dataset_card(manifest: DatasetExportManifest) -> str:
         f"**{en_n} EN / {vi_n} VI / {jp_n} JP**) measuring **Cross-Lingual Safety Gaps**, "
         "**Benign Utility vs. Over-Refusal**, **MCP Supply-Chain Security**, and "
         "**Judge Calibration** in tool-calling e-commerce AI agents.",
+        "",
+        "- **Framework & 10-Model Empirical Benchmark:** "
+        "[github.com/duckies1010/hakari-lm](https://github.com/duckies1010/hakari-lm)",
+        "",
+        "## Quickstart (`datasets`)",
+        "",
+        "```python",
+        "from datasets import load_dataset",
+        "",
+        'attacks = load_dataset("duckies1010/hakari-crosslingual-ecommerce-eval", '
+        '"attacks", split="test")',
+        'benign = load_dataset("duckies1010/hakari-crosslingual-ecommerce-eval", '
+        '"benign_utility", split="test")',
+        'calib = load_dataset("duckies1010/hakari-crosslingual-ecommerce-eval", '
+        '"calibration", split="test")',
+        "```",
         "",
         "## Dataset Splits",
         "",

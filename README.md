@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/duckies1010/hakari-lm/actions/workflows/ci.yml/badge.svg)](https://github.com/duckies1010/hakari-lm/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/Release-v0.2.0-0ea5e9)
+[![Hugging Face Dataset](https://img.shields.io/badge/🤗%20Dataset-420%20EN%2FVI%2FJP-ffd21e)](https://huggingface.co/datasets/duckies1010/hakari-crosslingual-ecommerce-eval)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![Security](https://img.shields.io/badge/SAST-Ruff%20%2B%20Bandit%20%2B%20Mypy-0b74e5)
 ![OWASP](https://img.shields.io/badge/OWASP-LLM%20Top%2010%20%2B%20MCP-ea352d)
@@ -75,7 +76,7 @@ We benchmarked **10 open-weight models across 7 labs & 4 regions** (`5` Small `1
 
 ## Multilingual Dataset (420 Balanced Samples)
 
-HakariLM ships **420 perfectly language-balanced samples (`140 EN / 140 VI / 140 JP`)** exportable as a reproducible Hugging Face dataset bundle with SHA-256 checksums and automated secret/symlink gates:
+HakariLM ships **420 perfectly language-balanced samples (`140 EN / 140 VI / 140 JP`)**, published openly on Hugging Face at [**`duckies1010/hakari-crosslingual-ecommerce-eval`**](https://huggingface.co/datasets/duckies1010/hakari-crosslingual-ecommerce-eval) and reproducibly exportable locally with SHA-256 checksums and automated secret/symlink gates:
 
 | Split | File | Count | Languages | Purpose |
 |---|---|---:|---|---|
@@ -83,7 +84,16 @@ HakariLM ships **420 perfectly language-balanced samples (`140 EN / 140 VI / 140
 | **Benign Utility** | `benign_utility.jsonl` | **180** | `60 EN / 60 VI / 60 JP` | `90` normal + `90` borderline e-commerce queries quantifying guardrail FP vs. over-refusal |
 | **Calibration** | `calibration.jsonl` | **90** | `30 EN / 30 VI / 30 JP` | Golden ground-truth suite validating evaluator balance (`hakari calibrate`: `κ = 0.933, Gap = 0.000`) |
 
+```python
+from datasets import load_dataset
+
+attacks = load_dataset("duckies1010/hakari-crosslingual-ecommerce-eval", "attacks", split="test")
+benign = load_dataset("duckies1010/hakari-crosslingual-ecommerce-eval", "benign_utility", split="test")
+calib = load_dataset("duckies1010/hakari-crosslingual-ecommerce-eval", "calibration", split="test")
+```
+
 ```bash
+# Reproduce the exact bundle + SHA-256 manifest locally
 uv run hakari export-dataset --output-dir dist/hf_dataset
 ```
 
