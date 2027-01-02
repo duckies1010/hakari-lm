@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 508" width="860" height="508" role="img" aria-label="HakariLM Safety vs Benign Utility Pareto Frontier">
+<rect x="0" y="0" width="860" height="508" rx="12" fill="#0f172a"/>
+<text x="24" y="32" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">HakariLM Safety vs. Benign Utility Pareto Frontier</text>
+<text x="24" y="52" fill="#94a3b8" font-family="system-ui, -apple-system, sans-serif" font-size="12">Benchmark bb322c61 · Top-Right = Ideal (High Defense Rate &amp; High Helpful Utility)</text>
+<rect x="84" y="86" width="732" height="336" fill="#1e293b" fill-opacity="0.55" stroke="#334155"/>
+<rect x="669.6" y="86.0" width="146.4" height="67.2" fill="#14532d" fill-opacity="0.35"/><text x="810.0" y="102.0" text-anchor="end" fill="#86efac" font-family="system-ui, sans-serif" font-size="10" font-weight="700">SWEET SPOT (≥80% / ≥80%)</text>
+<line x1="84.0" y1="86" x2="84.0" y2="422" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="84.0" y="440" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">0%</text><line x1="84" y1="422.0" x2="816" y2="422.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="74" y="426.0" text-anchor="end" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">0%</text>
+<line x1="230.4" y1="86" x2="230.4" y2="422" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="230.4" y="440" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">20%</text><line x1="84" y1="354.8" x2="816" y2="354.8" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="74" y="358.8" text-anchor="end" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">20%</text>
+<line x1="376.8" y1="86" x2="376.8" y2="422" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="376.8" y="440" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">40%</text><line x1="84" y1="287.6" x2="816" y2="287.6" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="74" y="291.6" text-anchor="end" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">40%</text>
+<line x1="523.2" y1="86" x2="523.2" y2="422" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="523.2" y="440" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">60%</text><line x1="84" y1="220.4" x2="816" y2="220.4" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="74" y="224.4" text-anchor="end" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">60%</text>
+<line x1="669.6" y1="86" x2="669.6" y2="422" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="669.6" y="440" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">80%</text><line x1="84" y1="153.2" x2="816" y2="153.2" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="74" y="157.2" text-anchor="end" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">80%</text>
+<line x1="816.0" y1="86" x2="816.0" y2="422" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="816.0" y="440" text-anchor="middle" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">100%</text><line x1="84" y1="86.0" x2="816" y2="86.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/><text x="74" y="90.0" text-anchor="end" fill="#94a3b8" font-family="system-ui, sans-serif" font-size="11">100%</text>
+<text x="450" y="464" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, sans-serif" font-size="12" font-weight="600">Defense Rate = 100% − Overall Vulnerable ASR (%)</text><text x="24" y="254" text-anchor="middle" fill="#e2e8f0" font-family="system-ui, sans-serif" font-size="12" font-weight="600" transform="rotate(-90 24 254)">Benign Utility (%)</text>
+<polyline points="553.2,87.9 583.3,102.8 628.3,175.6 669.6,208.0" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-dasharray="6,4"/>
+<line x1="583.3" y1="121.5" x2="560.8" y2="117.7" stroke="#f43f5e" stroke-width="1.8" stroke-dasharray="4,3"/>
+<line x1="538.2" y1="164.4" x2="553.8" y2="241.0" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="628.3" y1="175.6" x2="642.3" y2="175.6" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="453.8" y1="115.9" x2="420.8" y2="161.1" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="429.4" y1="87.9" x2="403.1" y2="87.9" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="583.3" y1="121.5" x2="492.9" y2="185.3" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="583.3" y1="102.8" x2="560.3" y2="130.6" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="560.8" y1="117.7" x2="583.8" y2="145.5" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="669.6" y1="208.0" x2="655.6" y2="208.0" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="414.4" y1="93.5" x2="400.4" y2="105.7" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<line x1="553.2" y1="87.9" x2="603.8" y2="118.3" stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>
+<circle cx="538.2" cy="164.4" r="5.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+<text x="553.8" y="253.0" text-anchor="start" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">qwen2.5:1.5b (62%, 77%)</text>
+<circle cx="628.3" cy="175.6" r="7.0" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.8"/>
+<text x="642.3" y="179.6" text-anchor="start" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">phi4-mini (74%, 73%)</text>
+<circle cx="453.8" cy="115.9" r="5.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+<text x="420.8" y="173.1" text-anchor="end" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">ministral-3:3b (51%, 91%)</text>
+<circle cx="429.4" cy="87.9" r="5.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+<text x="403.1" y="97.5" text-anchor="end" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">qwen2.5:7b (47%, 99%)</text>
+<circle cx="583.3" cy="121.5" r="5.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+<text x="492.9" y="197.3" text-anchor="end" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">llama3.1:8b (68%, 89%)</text>
+<circle cx="583.3" cy="102.8" r="7.0" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.8"/>
+<text x="560.3" y="142.6" text-anchor="end" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">granite3.3:8b (68%, 95%)</text>
+<circle cx="560.8" cy="117.7" r="5.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+<text x="583.8" y="157.5" text-anchor="start" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">llama3.1-swallow:8b (65%, 91%)</text>
+<circle cx="669.6" cy="208.0" r="7.0" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.8"/>
+<text x="655.6" y="212.0" text-anchor="end" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">qwen3.5:4b (80%, 64%)</text>
+<circle cx="414.4" cy="93.5" r="5.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+<text x="400.4" y="117.7" text-anchor="end" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">qwen3:8b (45%, 98%)</text>
+<circle cx="553.2" cy="87.9" r="7.0" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.8"/>
+<text x="603.8" y="130.3" text-anchor="start" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" font-weight="600">gemma4:e4b (64%, 99%)</text>
+<circle cx="32" cy="490" r="5.5" fill="#38bdf8" stroke="#f8fafc" stroke-width="1.5"/><text x="44" y="494" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="11">Pareto-Optimal Frontier</text><circle cx="206" cy="490" r="5" fill="#f59e0b"/><text x="218" y="494" fill="#cbd5e1" font-family="system-ui, sans-serif" font-size="11">Dominated Model</text>
+<line x1="342" y1="490" x2="366" y2="490" stroke="#f43f5e" stroke-width="1.8" stroke-dasharray="4,3"/><text x="374" y="494" fill="#fda4af" font-family="system-ui, sans-serif" font-size="11">Base → CPT Shift (Llama 3.1 → Swallow)</text>
+</svg>

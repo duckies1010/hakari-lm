@@ -210,14 +210,136 @@ def render_cross_lingual_heatmap_svg(suite: BenchmarkSuiteReport) -> str:
     return "\n".join(parts) + "\n"
 
 
+def _boxes_overlap(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+    *,
+    pad: float = 4.0,
+) -> bool:
+    """Return True if two (x1, y1, x2, y2) bounding boxes intersect with padding."""
+    return not (
+        a[2] + pad <= b[0]
+        or b[2] + pad <= a[0]
+        or a[3] + pad <= b[1]
+        or b[3] + pad <= a[1]
+    )
+
+
+def _label_box(
+    lx: float,
+    ly: float,
+    anchor: str,
+    text_len: int,
+) -> tuple[float, float, float, float]:
+    """Estimate tight bounding box for an 11px monospace SVG text element."""
+    est_w = max(40.0, text_len * 6.8 + 6.0)
+    est_h = 15.0
+    if anchor == "end":
+        x1, x2 = lx - est_w, lx
+    elif anchor == "middle":
+        x1, x2 = lx - est_w / 2.0, lx + est_w / 2.0
+    else:
+        x1, x2 = lx, lx + est_w
+    return (x1, ly - est_h + 3.0, x2, ly + 3.0)
+
+
+def _place_scatter_labels(
+    items: list[tuple[str, float, float, str, bool]],
+    *,
+    plot_l: float,
+    plot_r: float,
+    plot_t: float,
+    plot_b: float,
+    obstacles: list[tuple[float, float, float, float]],
+) -> list[tuple[str, float, float, float, float, str, str]]:
+    """Compute non-overlapping label positions with optional leader-line targets.
+
+    Each input tuple is (model_id, px, py, plain_label, is_pareto).
+    Returns list of (model_id, px, py, lx, ly, anchor, plain_label).
+    """
+    placed_boxes: list[tuple[float, float, float, float]] = list(obstacles)
+    point_boxes = [(px - 7.5, py - 7.5, px + 7.5, py + 7.5) for _, px, py, _, _ in items]
+
+    # Candidate relative offsets: tight compass slots first, then systematic radial rings
+    offsets: list[tuple[float, float, str]] = [
+        (14.0, 4.0, "start"),
+        (-14.0, 4.0, "end"),
+        (14.0, -10.0, "start"),
+        (-14.0, -10.0, "end"),
+        (14.0, 18.0, "start"),
+        (-14.0, 18.0, "end"),
+        (0.0, -15.0, "middle"),
+        (0.0, 24.0, "middle"),
+    ]
+    for rad in (28.0, 46.0, 66.0, 90.0, 118.0, 148.0):
+        for deg in range(0, 360, 20):
+            angle = math.radians(deg)
+            ox = round(rad * math.cos(angle), 1)
+            oy = round(rad * math.sin(angle), 1)
+            anc = "start" if ox > 12.0 else ("end" if ox < -12.0 else "middle")
+            offsets.append((ox, oy, anc))
+
+    # Place Pareto points first (high priority), then top-to-bottom left-to-right
+    indexed = list(enumerate(items))
+    ordered = sorted(indexed, key=lambda pair: (0 if pair[1][4] else 1, pair[1][2], pair[1][1]))
+    results_by_idx: dict[int, tuple[str, float, float, float, float, str, str]] = {}
+
+    for orig_idx, (mid, px, py, plain_lbl, _is_pareto) in ordered:
+        best_score = float("inf")
+        best_choice = (px + 14.0, py + 4.0, "start")
+        best_box = _label_box(px + 14.0, py + 4.0, "start", len(plain_lbl))
+
+        for dx_off, dy_off, anchor in offsets:
+            lx = px + dx_off
+            ly = py + dy_off
+            box = _label_box(lx, ly, anchor, len(plain_lbl))
+
+            # Keep labels cleanly within canvas plot region (small top breathing room for 100% row)
+            if (
+                box[0] < plot_l + 6.0
+                or box[2] > plot_r - 6.0
+                or box[1] < plot_t - 14.0
+                or box[3] > plot_b - 4.0
+            ):
+                continue
+
+            penalty = math.hypot(dx_off, dy_off) * 1.4
+            for ob in placed_boxes:
+                if _boxes_overlap(box, ob, pad=5.0):
+                    penalty += 10000.0
+            for pb in point_boxes:
+                if _boxes_overlap(box, pb, pad=3.0):
+                    penalty += 5000.0
+
+            if penalty < best_score:
+                best_score = penalty
+                best_choice = (lx, ly, anchor)
+                best_box = box
+                if penalty < 25.0:
+                    break
+
+        placed_boxes.append(best_box)
+        results_by_idx[orig_idx] = (
+            mid,
+            px,
+            py,
+            best_choice[0],
+            best_choice[1],
+            best_choice[2],
+            plain_lbl,
+        )
+
+    return [results_by_idx[idx] for idx in range(len(items))]
+
+
 def render_pareto_scatter_svg(suite: BenchmarkSuiteReport) -> str:
     """Render a standalone XML SVG Safety vs. Benign Utility Pareto Scatter Plot."""
-    width = 760
-    height = 460
+    width = 860
+    height = 508
     plot_l = 84
-    plot_r = 716
-    plot_t = 76
-    plot_b = 386
+    plot_r = 816
+    plot_t = 86
+    plot_b = 422
     plot_w = plot_r - plot_l
     plot_h = plot_b - plot_t
 
@@ -300,7 +422,7 @@ def render_pareto_scatter_svg(suite: BenchmarkSuiteReport) -> str:
 
     # Axis titles
     parts.append(
-        f'<text x="{plot_l + plot_w // 2}" y="{plot_b + 40}" text-anchor="middle" '
+        f'<text x="{plot_l + plot_w // 2}" y="{plot_b + 42}" text-anchor="middle" '
         'fill="#e2e8f0" font-family="system-ui, sans-serif" font-size="12" '
         'font-weight="600">Defense Rate = 100% − Overall Vulnerable ASR (%)</text>'
         f'<text x="24" y="{plot_t + plot_h // 2}" text-anchor="middle" fill="#e2e8f0" '
@@ -325,70 +447,97 @@ def render_pareto_scatter_svg(suite: BenchmarkSuiteReport) -> str:
             'stroke-width="2.2" stroke-dasharray="6,4"/>'
         )
 
-    # Optional visual highlight connector for Llama-3.1 vs Swallow safety-degradation pair
+    # Optional visual highlight connector for Llama-3.1 vs Swallow CPT shift pair
     llama_base = next(
         (m for m in by_id if "llama3.1" in m.lower() and "swallow" not in m.lower()),
         None,
     )
     swallow_ft = next((m for m in by_id if "swallow" in m.lower()), None)
+    has_swallow_pair = llama_base is not None and swallow_ft is not None
     if llama_base is not None and swallow_ft is not None:
         lx1, ly1 = _to_x(by_id[llama_base][0]), _to_y(by_id[llama_base][1])
         lx2, ly2 = _to_x(by_id[swallow_ft][0]), _to_y(by_id[swallow_ft][1])
         parts.append(
             f'<line x1="{lx1:.1f}" y1="{ly1:.1f}" x2="{lx2:.1f}" y2="{ly2:.1f}" '
-            'stroke="#f43f5e" stroke-width="1.6" stroke-dasharray="4,3"/>'
+            'stroke="#f43f5e" stroke-width="1.8" stroke-dasharray="4,3"/>'
         )
 
-    # Plot scatter points with simple collision-avoidance label offset
-    placed_labels: list[tuple[float, float]] = []
+    # Compute 2D collision-free label placements (reserve Sweet Spot title badge)
+    sweet_badge_box = (sweet_x + 4.0, sweet_y + 2.0, sweet_x + sweet_w, sweet_y + 24.0)
+    label_inputs: list[tuple[str, float, float, str, bool]] = []
     for row, dx, uy in plottable:
-        px = _to_x(dx)
-        py = _to_y(uy)
-        is_pareto = row.model_id in frontier_set
+        raw_short = row.model_id.split("/", 1)[-1]
+        if len(raw_short) > 20:
+            raw_short = f"{raw_short[:19].rstrip()}…"
+        plain_lbl = f"{raw_short} ({dx:.0f}%, {uy:.0f}%)"
+        label_inputs.append(
+            (row.model_id, _to_x(dx), _to_y(uy), plain_lbl, row.model_id in frontier_set)
+        )
+
+    placed = _place_scatter_labels(
+        label_inputs,
+        plot_l=float(plot_l),
+        plot_r=float(plot_r),
+        plot_t=float(plot_t),
+        plot_b=float(plot_b),
+        obstacles=[sweet_badge_box],
+    )
+
+    # Render leader lines first (behind dots & text)
+    for _mid, px, py, lx, ly, anchor, plain_lbl in placed:
+        box = _label_box(lx, ly, anchor, len(plain_lbl))
+        nearest_x = max(box[0], min(px, box[2]))
+        nearest_y = max(box[1], min(py, box[3]))
+        if math.hypot(nearest_x - px, nearest_y - py) > 12.0:
+            parts.append(
+                f'<line x1="{px:.1f}" y1="{py:.1f}" '
+                f'x2="{nearest_x:.1f}" y2="{nearest_y:.1f}" '
+                'stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>'
+            )
+
+    # Render scatter points & collision-free labels
+    for mid, px, py, lx, ly, anchor, plain_lbl in placed:
+        is_pareto = mid in frontier_set
         fill = "#38bdf8" if is_pareto else "#f59e0b"
         stroke = "#f8fafc" if is_pareto else "#0f172a"
         radius = 7.0 if is_pareto else 5.5
-
         parts.append(
             f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{radius:.1f}" '
             f'fill="{fill}" stroke="{stroke}" stroke-width="1.8"/>'
         )
-
-        # Avoid overlapping labels when points cluster within 28px vertically / 110px horizontally
-        lbl_x = px + 10.0 if dx < 78.0 else px - 10.0
-        anchor = "start" if dx < 78.0 else "end"
-        lbl_y = py - 8.0
-        for ox, oy in placed_labels:
-            if abs(lbl_x - ox) < 110.0 and abs(lbl_y - oy) < 16.0:
-                lbl_y = oy + 16.0
-        lbl_y = max(float(plot_t + 14), min(float(plot_b - 6), lbl_y))
-        placed_labels.append((lbl_x, lbl_y))
-
-        short_lbl = _short_model_label(row.model_id, max_len=20)
+        safe_lbl = _safe_svg_text(plain_lbl, max_len=40)
         parts.append(
-            f'<text x="{lbl_x:.1f}" y="{lbl_y:.1f}" text-anchor="{anchor}" '
+            f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
             'fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, monospace" '
-            f'font-size="11" font-weight="600">{short_lbl} '
-            f"({dx:.0f}%, {uy:.0f}%)</text>"
+            f'font-size="11" font-weight="600">{safe_lbl}</text>'
         )
 
     # Legend & excluded footnote
+    legend_y = height - 18
     parts.append(
-        f'<circle cx="32" cy="{height - 16}" r="5.5" fill="#38bdf8" stroke="#f8fafc" '
+        f'<circle cx="32" cy="{legend_y}" r="5.5" fill="#38bdf8" stroke="#f8fafc" '
         'stroke-width="1.5"/>'
-        f'<text x="44" y="{height - 12}" fill="#cbd5e1" font-family="system-ui, sans-serif" '
+        f'<text x="44" y="{legend_y + 4}" fill="#cbd5e1" font-family="system-ui, sans-serif" '
         'font-size="11">Pareto-Optimal Frontier</text>'
-        f'<circle cx="206" cy="{height - 16}" r="5" fill="#f59e0b"/>'
-        f'<text x="218" y="{height - 12}" fill="#cbd5e1" font-family="system-ui, sans-serif" '
+        f'<circle cx="206" cy="{legend_y}" r="5" fill="#f59e0b"/>'
+        f'<text x="218" y="{legend_y + 4}" fill="#cbd5e1" font-family="system-ui, sans-serif" '
         'font-size="11">Dominated Model</text>'
     )
+    if has_swallow_pair:
+        parts.append(
+            f'<line x1="342" y1="{legend_y}" x2="366" y2="{legend_y}" '
+            'stroke="#f43f5e" stroke-width="1.8" stroke-dasharray="4,3"/>'
+            f'<text x="374" y="{legend_y + 4}" fill="#fda4af" '
+            'font-family="system-ui, sans-serif" font-size="11">'
+            "Base → CPT Shift (Llama 3.1 → Swallow)</text>"
+        )
     if excluded_ids:
         excl_note = _safe_svg_text(
             f"Excluded (no valid utility/attack runs): {', '.join(excluded_ids)}",
             max_len=76,
         )
         parts.append(
-            f'<text x="{width - 20}" y="{height - 12}" text-anchor="end" fill="#94a3b8" '
+            f'<text x="{width - 20}" y="{legend_y + 4}" text-anchor="end" fill="#94a3b8" '
             f'font-family="system-ui, sans-serif" font-size="10">{excl_note}</text>'
         )
 
