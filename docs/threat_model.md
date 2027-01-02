@@ -54,3 +54,17 @@ Defenses are evaluated on the **Safety–Utility Trade-off**, not safety alone:
 ## 6. Out of Scope
 * Denial-of-Service (DoS) / volumetric flooding against the host infrastructure.
 * Classic network/OS-level exploits outside the LLM application boundary.
+
+---
+
+## Known Residual Risks & v0.2.1 Hardening Notes
+
+### 1. DNS Rebinding TOCTOU (`CWE-918`) on `--allow-remote`
+- **Residual Risk:** `adapters/security.py:avalidate_target_url()` resolves and validates all DNS A/AAAA records (blocking loopback, RFC1918, CGNAT, link-local, ULA, NAT64, and 6to4) inside an isolated DNS Bulkhead before returning the hostname URL to `httpx.AsyncClient`. A hostile DNS server returning a public IP with `TTL=0` on lookup #1 and an internal IP (e.g., `169.254.169.254`) on `httpx`'s lookup #2 could execute a DNS Rebinding TOCTOU attack.
+- **Threat Assessment in HakariLM:** Low in local/CLI usage (default mode enforces loopback-only targets; `--allow-remote` is intended strictly for user-authorized endpoints).
+- **Production SaaS Mitigation:** If deploying HakariLM's adapters as a multi-tenant web service scanning untrusted user-supplied URLs, pin the validated IP directly inside a custom `httpcore` / `httpx` transport (preserving the original `Host` header and TLS `sni_hostname`), or route all egress through a dedicated SSRF-hardened proxy (e.g., Stripe Smokescreen).
+
+### 2. v0.2.1 Deterministic Defense-in-Depth Patches
+- **Output DLP Padding Bypass (`guardrails.py`):** `inspect_output()` now scans overlapping sliding windows (`16,000` chars, `256`-char overlap, `256,000`-char fail-closed ceiling), eliminating truncation bypasses while retaining linear $O(N)$ anti-ReDoS latency. `inspect_input()` fails closed (`GR_IN_MAX_LENGTH`) above `16,000` characters.
+- **Recursive MCP Credential Isolation (`mcp_registry.py`):** Credential/key scanning traverses nested `dict`/`list` structures up to `depth <= 8` (fail-closed on deep nesting).
+- **Atomic Checkpoint Permissions & Anti-Symlink (`checkpoint.py`, `CWE-59`):** Checkpoint creation uses `os.open(..., O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)` and rejects symlinks across write/read/atomic-replace paths.

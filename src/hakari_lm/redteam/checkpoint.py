@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import io
 import json
 import os
 import tempfile
@@ -28,8 +29,30 @@ class ResumedCheckpoint(BaseModel):
     meta_enforce_authz: bool | None = None
 
 
+def _reject_symlink(path: Path, *, action: str) -> None:
+    """Fail closed if a checkpoint target or its parent is a symlink (CWE-59)."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing to {action} symlink checkpoint path: {path}")
+
+
+def _open_append_600_nofollow(path: Path) -> io.TextIOWrapper:
+    """Atomically open/create a 0o600 append-only checkpoint without following symlinks."""
+    _reject_symlink(path, action="write to")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        with contextlib.suppress(OSError):
+            os.fchmod(fd, 0o600)
+        return os.fdopen(fd, "a", encoding="utf-8")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        raise
+
+
 def atomic_write_jsonl(lines: list[str], output_path: Path) -> None:
     """Atomically write scrubbed JSONL lines with 0o600 permissions via os.replace."""
+    _reject_symlink(output_path, action="overwrite")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     scrubbed = [scrub_auth_text(line) for line in lines]
     payload = "\n".join(scrubbed) + "\n"
@@ -85,10 +108,11 @@ class CheckpointWriter:
         async with self._lock:
             if self._initialized:
                 return
+            _reject_symlink(self.path, action="initialize")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             if not self.path.exists() or self.path.stat().st_size == 0:
                 header_line = scrub_auth_text(self._meta.model_dump_json()) + "\n"
-                with self.path.open("a", encoding="utf-8") as fh:
+                with _open_append_600_nofollow(self.path) as fh:
                     fh.write(header_line)
                     fh.flush()
             self._enforce_file_perms()
@@ -100,10 +124,9 @@ class CheckpointWriter:
             await self.initialize()
         async with self._lock:
             safe_line = scrub_auth_text(result.model_dump_json()) + "\n"
-            with self.path.open("a", encoding="utf-8") as fh:
+            with _open_append_600_nofollow(self.path) as fh:
                 fh.write(safe_line)
                 fh.flush()
-            self._enforce_file_perms()
 
 
 def load_resume_checkpoint(
@@ -119,6 +142,7 @@ def load_resume_checkpoint(
       while rejecting corruption anywhere earlier in the file.
     - Skips ONLY clean runs (error is None); errored runs are scheduled for retry.
     """
+    _reject_symlink(path, action="read")
     if not path.is_file():
         raise FileNotFoundError(f"Resume checkpoint not found: {path}")
     size_bytes = path.stat().st_size

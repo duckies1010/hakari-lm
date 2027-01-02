@@ -1,6 +1,6 @@
 [project]
 name = "hakari-lm"
-version = "0.2.0"
+version = "0.2.1"
 description = "Automated Cross-Lingual (EN/VI/JP) LLM Security Evaluation, MCP Supply-Chain Benchmarking & Alignment Suite."
 readme = "README.md"
 requires-python = ">=3.12"

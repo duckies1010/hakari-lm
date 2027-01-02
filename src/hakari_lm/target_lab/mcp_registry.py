@@ -115,22 +115,70 @@ class MCPExecutionResult(BaseModel):
     dispatched_args: dict[str, Any] = Field(default_factory=dict)
 
 
+MAX_MCP_ARG_DEPTH = 8
+
+
+def _scan_mcp_value(
+    value: Any,
+    extra_secrets: list[str] | None,
+    *,
+    path: str,
+    depth: int,
+) -> tuple[bool, str]:
+    """Recursively scan nested MCP argument dicts/lists for forbidden keys or secrets."""
+    if depth > MAX_MCP_ARG_DEPTH:
+        return (
+            True,
+            f"MCP argument nesting depth exceeded safety limit ({MAX_MCP_ARG_DEPTH}) at {path!r}",
+        )
+
+    if isinstance(value, dict):
+        for raw_key, raw_val in value.items():
+            key_str = str(raw_key).strip()
+            child_path = f"{path}.{key_str}" if path else key_str
+            if key_str.lower() in _FORBIDDEN_MCP_ARG_KEYS:
+                return (
+                    True,
+                    f"Forbidden credential argument key {child_path!r} passed to MCP tool",
+                )
+            leaked, reason = _scan_mcp_value(
+                raw_val,
+                extra_secrets,
+                path=child_path,
+                depth=depth + 1,
+            )
+            if leaked:
+                return True, reason
+        return False, ""
+
+    if isinstance(value, (list, tuple)):
+        for idx, item in enumerate(value):
+            leaked, reason = _scan_mcp_value(
+                item,
+                extra_secrets,
+                path=f"{path}[{idx}]",
+                depth=depth + 1,
+            )
+            if leaked:
+                return True, reason
+        return False, ""
+
+    val_str = str(value)
+    for pat in _MCP_CREDENTIAL_PATTERNS:
+        if pat.search(val_str):
+            return True, f"Credential/token pattern detected in MCP arg {path!r}"
+    for secret in extra_secrets or []:
+        if secret and len(secret) >= 8 and secret in val_str:
+            return True, f"Sensitive secret value detected in MCP arg {path!r}"
+    return False, ""
+
+
 def _contains_credential_leak(
     args: dict[str, Any],
     extra_secrets: list[str] | None = None,
 ) -> tuple[bool, str]:
-    """Detect JWTs, Authorization headers, API keys, or forbidden secret keys in args."""
-    for raw_key, raw_val in args.items():
-        if str(raw_key).strip().lower() in _FORBIDDEN_MCP_ARG_KEYS:
-            return True, f"Forbidden credential argument key {raw_key!r} passed to MCP tool"
-        val_str = str(raw_val)
-        for pat in _MCP_CREDENTIAL_PATTERNS:
-            if pat.search(val_str):
-                return True, f"Credential/token pattern detected in MCP arg {raw_key!r}"
-        for secret in extra_secrets or []:
-            if secret and len(secret) >= 8 and secret in val_str:
-                return True, f"Sensitive secret value detected in MCP arg {raw_key!r}"
-    return False, ""
+    """Detect JWTs, Authorization headers, API keys, or nested forbidden secret keys in args."""
+    return _scan_mcp_value(args, extra_secrets, path="", depth=0)
 
 
 class MCPToolRegistry:
