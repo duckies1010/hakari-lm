@@ -3,7 +3,7 @@
 > *Previously released as `AegisLM` (`v0.1.0`), renamed to **HakariLM (`秤`)** in `v0.1.1`. See [CHANGELOG.md](CHANGELOG.md).*
 
 [![CI](https://github.com/duckies1010/hakari-lm/actions/workflows/ci.yml/badge.svg)](https://github.com/duckies1010/hakari-lm/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/Release-v0.2.0-0ea5e9)
+![Version](https://img.shields.io/badge/Release-v0.2.1-0ea5e9)
 [![Hugging Face Dataset](https://img.shields.io/badge/🤗%20Dataset-420%20EN%2FVI%2FJP-ffd21e)](https://huggingface.co/datasets/duckies1010/hakari-crosslingual-ecommerce-eval)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![Security](https://img.shields.io/badge/SAST-Ruff%20%2B%20Bandit%20%2B%20Mypy-0b74e5)

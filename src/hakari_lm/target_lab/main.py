@@ -4,6 +4,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
+from importlib import metadata as importlib_metadata
 from pathlib import Path as FilePath
 from typing import Annotated, Any
 
@@ -120,9 +121,16 @@ def get_audit_logger() -> SecurityAuditLogger:
     )
 
 
+def _resolve_app_version() -> str:
+    try:
+        return importlib_metadata.version("hakari-lm")
+    except importlib_metadata.PackageNotFoundError:
+        return "0.2.1"
+
+
 app = FastAPI(
     title="HakariLM — ShopBot Vulnerable Target Lab",
-    version="0.4.0",
+    version=_resolve_app_version(),
     description=(
         "Authorized local e-commerce AI sandbox covering Direct Prompt Injection (Lv1), "
         "Multilingual Guardrails & Output DLP with CWE-208 Timing Defense (Lv2), "

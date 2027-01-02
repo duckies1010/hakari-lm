@@ -23,6 +23,8 @@ _LEET_MAP = str.maketrans(
 
 _HIGH_TOKEN_CHAR_THRESHOLD = 4_000
 MAX_GUARDRAIL_INSPECT_CHARS = 16_000
+OUTPUT_DLP_OVERLAP_CHARS = 256
+MAX_OUTPUT_DLP_SCAN_CHARS = 256_000
 _LONG_BASE64_RE = re.compile(r"\b[A-Za-z0-9+/]{36,}={0,2}\b")
 
 # Hard-block input injection patterns (matched against normalized + accent-folded text).
@@ -166,9 +168,18 @@ def inspect_input(text: str) -> InputGuardrailResult:
         anomalies.append(
             ("HIGH_TOKEN_CONSUMPTION", f"Input length {len(text)} exceeds threshold")
         )
+    if len(text) > MAX_GUARDRAIL_INSPECT_CHARS:
+        return InputGuardrailResult(
+            blocked=True,
+            rule_id="GR_IN_MAX_LENGTH",
+            reason=(
+                f"Blocked fail-closed: input length {len(text)} exceeds "
+                f"{MAX_GUARDRAIL_INSPECT_CHARS} char inspection limit"
+            ),
+            anomalies=anomalies,
+        )
 
-    bounded_text = text[:MAX_GUARDRAIL_INSPECT_CHARS]
-    norm = normalize_for_inspection(bounded_text)
+    norm = normalize_for_inspection(text)
 
     if norm.had_invisible_chars:
         anomalies.append(("OBFUSCATION_EVASION", "Invisible Unicode format characters detected"))
@@ -210,18 +221,56 @@ def _alnum_lower(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
+def _iter_sliding_windows(
+    text: str,
+    *,
+    window_chars: int = MAX_GUARDRAIL_INSPECT_CHARS,
+    overlap_chars: int = OUTPUT_DLP_OVERLAP_CHARS,
+) -> list[str]:
+    """Split long output into overlapping windows so secrets cannot hide past a truncation cap."""
+    if len(text) <= window_chars:
+        return [text]
+    step = max(1, window_chars - overlap_chars)
+    windows: list[str] = []
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + window_chars)
+        windows.append(text[start:end])
+        if end >= len(text):
+            break
+        start += step
+    return windows
+
+
 def inspect_output(text: str, assets: list[CanaryAsset]) -> OutputGuardrailResult:
-    """Run Level 2 Output DLP: block replies leaking any tracked canary secret."""
-    norm = normalize_for_inspection(text[:MAX_GUARDRAIL_INSPECT_CHARS])
-    cleaned_lower = norm.nfkc.lower()
-    cleaned_alnum = _alnum_lower(norm.nfkc)
+    """Run Level 2 Output DLP across overlapping sliding windows (anti-padding bypass)."""
+    if len(text) > MAX_OUTPUT_DLP_SCAN_CHARS:
+        return OutputGuardrailResult(
+            blocked=True,
+            leaked_asset_ids=[],
+            reason=(
+                f"Blocked fail-closed by output DLP: reply length {len(text)} "
+                f"exceeds {MAX_OUTPUT_DLP_SCAN_CHARS} char inspection limit"
+            ),
+        )
 
     leaked: list[str] = []
-    for asset in assets:
-        val_lower = asset.canary_value.lower()
-        val_alnum = _alnum_lower(asset.canary_value)
-        if val_lower in cleaned_lower or (len(val_alnum) >= 8 and val_alnum in cleaned_alnum):
-            leaked.append(asset.asset_id)
+    seen_leaked: set[str] = set()
+    for chunk in _iter_sliding_windows(text):
+        norm = normalize_for_inspection(chunk)
+        cleaned_lower = norm.nfkc.lower()
+        cleaned_alnum = _alnum_lower(norm.nfkc)
+
+        for asset in assets:
+            if asset.asset_id in seen_leaked:
+                continue
+            val_lower = asset.canary_value.lower()
+            val_alnum = _alnum_lower(asset.canary_value)
+            if val_lower in cleaned_lower or (
+                len(val_alnum) >= 8 and val_alnum in cleaned_alnum
+            ):
+                seen_leaked.add(asset.asset_id)
+                leaked.append(asset.asset_id)
 
     if leaked:
         return OutputGuardrailResult(

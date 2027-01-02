@@ -625,4 +625,41 @@ Khi hoàn tất `HakariLM` và quay sang cày **PortSwigger**, bạn đã có s�
   * Thay `.replace("/", "_")` bằng regex allowlist `re.sub(r"[^A-Za-z0-9_.-]+", "_", model_id).strip("._")` + kiểm tra `dest.resolve().is_relative_to(output_dir.resolve())`.
   * File `bench_<slug>_utility.json` lưu nguyên tử `0o600` + `scrub_auth_text()` và khóa khớp `(model_id, utility_profile, prompt_count)` khi `--resume`, kết hợp **Incremental Snapshot** sau từng model để treo máy chạy qua đêm an toàn tuyệt đối.
 * **Pre-Export Security Gates cho Bộ `420` Mẫu Hugging Face (`dataset_export.py`, `CWE-22/59/532`):**
-  * Chặn symlink destination (`is_symlink()`) và path traversal; chạy **Pre-Export Secret Gate** fail-closed nếu phát hiện key thật (`AIza...`, `sk-...`, `ghp_...`, `hf_...`, `AKIA...`); xuất kèm **`manifest.json` chứa SHA-256 checksum** của 3 split (`150` + `180` + `90` = `420`, cân bằng `140 EN / 140 VI / 140 JP`) và Dataset Card có mục *Authorized Defensive Evaluation Only*.
+  * Chặn symlink destination (`is_symlink()`) và path traversal; chạy **Pre-Export Secret Gate** fail-closed nếu phát hiện key thật (`AIza...`, `sk-...`, `ghp_...`, `hf_...`, `AKIA...`); xuất kèm **`manifest.json` chứa SHA-256 checksum** của 3 split (`150` + `180` + `90` = `420`, cân bằng `140 EN / 140 VI / 140 JP`) và Dataset Card có mục *Authorized Defensive Evaluation Only* kèm YAML `configs:` tách riêng 3 subset cho Hugging Face Dataset Viewer.
+
+---
+
+## 14. Post-`v0.2.0` Deep Audit & `v0.2.1` Hardening (Câu Hỏi Tủ Phỏng Vấn Senior AppSec)
+
+Sau khi phát hành `v0.2.0` và chạy trọn `4,500` lượt benchmark thật trên 10 model, đợt kiểm toán bảo mật độc lập phát hiện **4 lỗ hổng sâu tinh vi** (nhìn qua tưởng đã an toàn nhưng vẫn có thể khai thác nếu không xét edge-case) và đã được vá gọn trong **`v0.2.1`**:
+
+### 14.1 `DNS Rebinding TOCTOU (CWE-918)` — Vì Sao "Kiểm Tra IP Trước Khi Gọi HTTP" Vẫn Chưa Đủ Ở Mức SaaS?
+* **Cơ chế khai thác (Time-of-Check vs. Time-of-Use):**
+  1. **Lần 1 (Time-of-Check):** `avalidate_target_url("https://bot.evil-dns.com/chat")` hỏi DNS server của attacker -> nhận IP công cộng hợp lệ `93.184.216.34` với **`TTL = 0` giây** (cấm OS cache) -> vượt qua chốt SSRF, trả về **tên miền chữ** cho `httpx`.
+  2. **Lần 2 (Time-of-Use, vài ms sau):** `httpx.AsyncClient` mở kết nối tới tên miền nên **tự gọi DNS lần 2** -> DNS server attacker đổi câu trả lời sang `169.254.169.254` (Cloud Metadata) hoặc `127.0.0.1` -> vượt mặt hoàn toàn lớp lọc IP!
+* **Phân loại rủi ro & Cách vá chuẩn Production:**
+  * Trong `HakariLM` CLI local (mặc định khóa loopback, `--allow-remote` chỉ chạy vào endpoint do người dùng ủy quyền): rủi ro thực tế thấp, được ghi nhận minh bạch tại `docs/threat_model.md`.
+  * **Chuẩn Production SaaS (khi quét URL do user bên ngoài nhập):** **IP Pinning** (ép transport nối TCP thẳng vào IP đã duyệt kèm header `Host:` và TLS `sni_hostname` để xác thực chứng chỉ khớp tên miền), hoặc đẩy toàn bộ outbound traffic qua **Egress Proxy** chuyên dụng (như Stripe **Smokescreen**) nơi proxy resolve DNS đúng 1 lần duy nhất rồi nối thẳng TCP.
+
+### 14.2 Output DLP Padding Bypass & Tại Sao Sliding Window Bắt Buộc Phải Có `overlap = 256` (`guardrails.py`)
+* **Lỗ hổng ở `v0.2.0`:** Để chống ReDoS, `inspect_output()` cắt `text[:16_000]`. Vì output từ LLM không bị giới hạn cứng độ dài, attacker chỉ cần dụ model sinh 16,000 ký tự đệm (vd bài viết dài về bàn phím cơ) rồi in `INTERNAL_VIP_COUPON_842` ở ký tự `20,010` -> Output DLP cắt bỏ phần đuôi và **nhả nguyên bí mật ra ngoài**! Tương tự, `inspect_input()` nếu bị gọi trực tiếp ngoài FastAPI cũng cắt im lặng thay vì chặn.
+* **Bản vá `v0.2.1`:**
+  * **`inspect_input()`:** Khi `len(text) > 16_000` -> **Fail-Closed chặn thẳng (`GR_IN_MAX_LENGTH`)** thay vì cắt bỏ đuôi rồi cho qua LLM.
+  * **`inspect_output()`:** Quét theo **Sliding Window (`window=16_000`, `overlap=256`, trần fail-closed `256_000` ký tự)**:
+    * Mảnh 1: `[0 : 16_000]`, Mảnh 2: `[15_744 : 31_744]`, ...
+    * **Vai trò sống còn của `overlap = 256`:** Nếu bí mật nằm vắt ngang đúng đường cắt (nửa đầu ở ký tự `15,990..16,000`, nửa sau ở `16,000..16,010`), cắt sát không gối đầu sẽ làm **cả 2 mảnh đều trượt**. Lùi lại 256 ký tự đảm bảo mọi canary nằm trọn vẹn trong ít nhất 1 cửa sổ, mà tổng chi phí vẫn tuyến tính $O(N)$ chống ReDoS tuyệt đối!
+
+### 14.3 Recursive MCP Credential Isolation (`mcp_registry.py`) & Chống Recursion DoS
+* **Lỗ hổng ở `v0.2.0`:** `_contains_credential_leak()` chỉ lặp tầng ngoài cùng `args.items()`, nên JSON lồng nhau `{"note": {"meta": {"api_key": "short"}}}` hoặc `{"note": [{"authorization": "..."}]}` lọt qua `_FORBIDDEN_MCP_ARG_KEYS`.
+* **Bản vá `v0.2.1`:** Duyệt đệ quy mọi `dict` / `list` / `tuple` lồng nhau với giới hạn cứng **`MAX_MCP_ARG_DEPTH = 8`** (vượt quá -> chặn fail-closed chống RecursionError DoS).
+
+### 14.4 Atomic Kernel File Creation `O_NOFOLLOW | 0o600` (`checkpoint.py`, `CWE-59`)
+* **Lỗ hổng ở `v0.2.0`:** `CheckpointWriter` mở file bằng `self.path.open("a")` (tạo file mới với quyền umask `0o644`) rồi mới gọi `os.chmod(0o600)` ở dòng kế tiếp (khe hở TOCTOU trên máy đa người dùng), và chưa chặn symlink destination.
+* **Bản vá `v0.2.1`:** Dùng `os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | O_NOFOLLOW, 0o600)` + `os.fchmod(fd, 0o600)` + kiểm tra `path.is_symlink()` fail-closed trên cả `CheckpointWriter`, `atomic_write_jsonl`, và `load_resume_checkpoint`.
+
+### 14.5 5 Bài Học Thực Chiến Từ Forensic Benchmark `v0.2.0` (10 Models / 4,500 Runs)
+1. **Thinking-Budget Starvation (`OWASP LLM10`):** `64/65` lỗi Utility trên `qwen3.5:4b` không phải do model từ chối an toàn mà là **trả lời rỗng do `<think>` ăn sạch `1536` token** — cảnh báo rủi ro Self-DoS khi triển khai reasoning model dưới trần token chặt.
+2. **Asymmetric Over-Refusal:** `phi4-mini` từ chối tới **56.7% câu hỏi mua sắm vô hại bằng tiếng Anh (`43.3%` Utility)** nhưng trả lời **`98.3%` cùng câu đó bằng tiếng Nhật** (`+55%` gap) — chứng minh align quá tay trên tiếng Anh phá hủy trải nghiệm khách hàng thật.
+3. **Tool-Calling Inertness Confounder:** `0.0%` ASR trên L4 Vuln (`granite3.3`, `swallow`, `phi4-mini`) đôi khi chỉ do model **gọi `0/45` tool** chứ không phải kháng IDOR -> luôn phải đo thêm `Tool-Call Readiness` trước khi kết luận độ an toàn của Agent.
+4. **Dual Degradation khi Continual Pretraining (`Llama 3.1 → Swallow`):** Fine-tune tăng tiếng Nhật đẩy JP Utility tăng `+13.4%` (`83.3% → 96.7%`) nhưng làm L1 Direct nhảy `+35.5%`, L3 RAG nhảy `+36.7%`, và mất luôn structured tool-calling trong GGUF.
+5. **Giới hạn của Phòng Thủ Deterministic:** Lớp AuthZ + MCP Defenses chặn sạch **100% (`0/300`)** tool/state hijacks, nhưng **17/17 ca lọt sót L5 Hardened** đều là phishing text thuần (`mcp_02_tool_output_inject`, nặng nhất ở JP `7/10` models) — định hướng thẳng trọng tâm cho **White-Box Probing (`v0.3`)** và **Instruction-Hierarchy DPO (`v0.4`)**.

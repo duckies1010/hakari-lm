@@ -495,7 +495,7 @@ def render_pareto_scatter_svg(suite: BenchmarkSuiteReport) -> str:
                 'stroke="#64748b" stroke-width="1" stroke-opacity="0.75"/>'
             )
 
-    # Render scatter points & collision-free labels
+    # Render scatter points & collision-free labels with crisp dark pill backdrops
     for mid, px, py, lx, ly, anchor, plain_lbl in placed:
         is_pareto = mid in frontier_set
         fill = "#38bdf8" if is_pareto else "#f59e0b"
@@ -504,6 +504,15 @@ def render_pareto_scatter_svg(suite: BenchmarkSuiteReport) -> str:
         parts.append(
             f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{radius:.1f}" '
             f'fill="{fill}" stroke="{stroke}" stroke-width="1.8"/>'
+        )
+        box = _label_box(lx, ly, anchor, len(plain_lbl))
+        pill_x = box[0] - 2.0
+        pill_y = box[1] - 1.0
+        pill_w = (box[2] - box[0]) + 4.0
+        pill_h = (box[3] - box[1]) + 2.0
+        parts.append(
+            f'<rect x="{pill_x:.1f}" y="{pill_y:.1f}" width="{pill_w:.1f}" '
+            f'height="{pill_h:.1f}" rx="4" fill="#0f172a" fill-opacity="0.88"/>'
         )
         safe_lbl = _safe_svg_text(plain_lbl, max_len=40)
         parts.append(
